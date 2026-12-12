@@ -127,3 +127,13 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: v
   text-transform: uppercase; letter-spacing: .05em; color: var(--muted); padding: 12px 0 4px; }
 .tgroup .tb { font-size: 11px; }
 .aug .og { font-size: 11px; color: var(--muted); font-weight: 400; }
+button.tgroup { width: 100%; background: none; border: 0; border-top: 1px solid var(--line); text-align: left; cursor: pointer; }
+button.tgroup:first-child { border-top: 0; }
+.tgroup .caret { display: inline-block; width: 12px; transition: transform .15s; }
+.tgroup.closed .caret { transform: rotate(-90deg); }
+.tgroup .tcount { font-weight: 400; color: var(--muted); }
+details > summary { list-style: none; cursor: pointer; }
+details > summary::-webkit-details-marker { display: none; }
+details > summary h3::before { content: "▾"; display: inline-block; width: 12px; color: var(--muted); transition: transform .15s; }
+details:not([open]) > summary h3 { margin-bottom: 0; }
+details:not([open]) > summary h3::before { transform: rotate(-90deg); }

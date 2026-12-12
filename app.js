@@ -11,6 +11,8 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } },
 };
 const favs = () => new Set(store.get('mayhem.favs'));
+// Collapsed tier groups (default: T4 Weak and T5 Avoid closed).
+const collapsed = () => { try { const v = localStorage.getItem('mayhem.collapsed'); return new Set(v ? JSON.parse(v) : [4, 5]); } catch { return new Set([4, 5]); } };
 const hidden = () => new Set(store.get('mayhem.hidden'));
 function toggle(key, slug) {
   const s = new Set(store.get(key));
@@ -138,9 +140,11 @@ function renderChamp(d) {
 
     <div class="c-side">
     <div class="card">
-      <h3>Core build <span class="muted">op.gg #1</span></h3>
+      <details id="coredet" ${store.get('mayhem.coreClosed').length ? '' : 'open'}>
+      <summary><h3>Core build <span class="muted">op.gg #1</span></h3></summary>
       ${d.core[0] ? itemRow(d.core[0], true) : '<span class="muted">No data</span>'}
       <div class="lbl" style="margin-top:12px">Boots</div>${itemRow(d.boots)}
+      </details>
     </div>
 
     <p class="legend">${[1, 2, 3, 4, 5].map(tierBadge).join('')} Blitz Mayhem tier, 1 = best ·
@@ -162,19 +166,36 @@ function renderChamp(d) {
       .filter(a => filter === 'all' || a.rarity === filter)
       .filter(a => !ql || a.name.toLowerCase().includes(ql) || (state.descs[a.name] || '').toLowerCase().includes(ql))
       .sort(SORTS[sort].fn);
-    const shown = expanded || ql ? list : list.slice(0, augShow());
+    const grouped = sort === 'tier';
+    // Tier view shows every augment, in collapsible groups; other sorts page by augShow().
+    const shown = grouped || expanded || ql ? list : list.slice(0, augShow());
+    const counts = {};
+    shown.forEach(a => { counts[a.tier] = (counts[a.tier] || 0) + 1; });
+    const closed = ql ? new Set() : collapsed();  // searching opens every group
     let last = 0;
     box.innerHTML = shown.map(a => {
-      const t = a.tier || 9, head = sort === 'tier' && t !== last;
+      const t = a.tier, head = grouped && t !== last;
       last = t;
-      return (head ? `<div class="tgroup">${tierBadge(t)} ${TIER_NAME[t]}</div>` : '') + augRow(a);
+      if (!grouped) return augRow(a);
+      const h = head ? `<button class="tgroup ${closed.has(t) ? 'closed' : ''}" data-t="${t}">
+        <span class="caret">▾</span>${tierBadge(t)} ${TIER_NAME[t]} <span class="tcount">${counts[t]}</span></button>` : '';
+      return h + (closed.has(t) ? '' : augRow(a));
     }).join('') || '<span class="muted">None.</span>';
-    more.hidden = shown.length === list.length && !expanded;
+    more.hidden = grouped || (shown.length === list.length && !expanded);
     more.textContent = expanded ? 'Show fewer' : `Show all ${list.length}`;
   }
   drawAugs();
   more.onclick = () => { expanded = !expanded; drawAugs(); };
-  box.onclick = e => { const a = e.target.closest('.aug'); if (a) a.classList.toggle('open'); };
+  box.onclick = e => {
+    const g = e.target.closest('.tgroup');
+    if (g) {
+      const c = collapsed(), t = +g.dataset.t;
+      c.has(t) ? c.delete(t) : c.add(t);
+      store.set('mayhem.collapsed', [...c]);
+      return drawAugs();
+    }
+    const a = e.target.closest('.aug'); if (a) a.classList.toggle('open');
+  };
   document.getElementById('aq').addEventListener('input', e => { q = e.target.value; drawAugs(); });
   app.querySelectorAll('[data-f]').forEach(b => b.onclick = () => {
     filter = b.dataset.f; expanded = false;
@@ -187,6 +208,7 @@ function renderChamp(d) {
     app.querySelectorAll('[data-s]').forEach(x => x.classList.toggle('on', x === b));
     drawAugs();
   });
+  document.getElementById('coredet').addEventListener('toggle', e => store.set('mayhem.coreClosed', e.target.open ? [] : [1]));
   // Update just the buttons so augment search/sort/filter state survives.
   const favBtn = document.getElementById('fav'), hideBtn = document.getElementById('hide');
   favBtn.onclick = () => {
@@ -227,5 +249,17 @@ async function route() {
   const m = state.meta;
   document.getElementById('meta').innerHTML = `Patch ${esc(m.patch || '?')}<br>updated ${esc((m.lastRun || '').split(' ')[0])}`;
   window.addEventListener('hashchange', () => { document.title = 'Mayhem Builds'; route(); });
+  // Type anywhere to search: augments on a champion page, champions on the home page.
+  document.addEventListener('keydown', e => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const el = document.activeElement, typing = el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA');
+    const box = document.getElementById('aq') || document.getElementById('q');
+    if (!box) return;
+    if (e.key === 'Escape' && box.value) {
+      box.value = ''; box.dispatchEvent(new Event('input')); box.blur(); return;
+    }
+    if (typing || e.key.length !== 1 || e.key === ' ') return;
+    box.focus();  // the key press then lands in the box
+  });
   route();
 })();
