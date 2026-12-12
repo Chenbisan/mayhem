@@ -103,6 +103,8 @@ const TIER_NAME = { 1: 'Best', 2: 'Strong', 3: 'Okay', 4: 'Weak', 5: 'Avoid' };
 const augShow = () => (innerWidth >= 1400 ? 45 : innerWidth >= 900 ? 30 : 20);
 
 function renderChamp(d) {
+  // Only augments Blitz has rated for this champion; unrated ones are hidden.
+  const augs = d.augments.filter(a => a.tier);
   const fav = favs().has(d.slug), hid = hidden().has(d.slug);
   let sort = 'tier';
   try { const s = localStorage.getItem('mayhem.sort3'); if (SORTS[s]) sort = s; } catch { /* ignore */ }
@@ -124,7 +126,7 @@ function renderChamp(d) {
     </div>
 
     <div class="card c-augs">
-      <h3>Augments <span class="muted">${d.augments.length} · grouped by Blitz tier · op.gg # breaks ties</span></h3>
+      <h3>Augments <span class="muted">${augs.length} · grouped by Blitz tier · op.gg # breaks ties</span></h3>
       <input id="aq" class="search sm" type="search" placeholder="Search augments…" autocomplete="off">
       <div class="filters"><span class="flbl">Sort</span>${Object.entries(SORTS).map(([k, v]) =>
         `<button class="chip ${k === sort ? 'on' : ''}" data-s="${k}">${v.label}</button>`).join('')}</div>
@@ -149,14 +151,14 @@ function renderChamp(d) {
 
   // op.gg's order within each rarity (a roll offers 3 of the same rarity).
   const seen = {};
-  [...d.augments].sort((x, y) => x.rank - y.rank).forEach(a => {
+  [...augs].sort((x, y) => x.rank - y.rank).forEach(a => {
     const r = a.rarity || '?'; a.rrank = (seen[r] = (seen[r] || 0) + 1);
   });
   let filter = 'all', expanded = false, q = '';
   const box = document.getElementById('augs'), more = document.getElementById('augmore');
   function drawAugs() {
     const ql = q.trim().toLowerCase();
-    const list = d.augments
+    const list = augs
       .filter(a => filter === 'all' || a.rarity === filter)
       .filter(a => !ql || a.name.toLowerCase().includes(ql) || (state.descs[a.name] || '').toLowerCase().includes(ql))
       .sort(SORTS[sort].fn);
@@ -165,7 +167,7 @@ function renderChamp(d) {
     box.innerHTML = shown.map(a => {
       const t = a.tier || 9, head = sort === 'tier' && t !== last;
       last = t;
-      return (head ? `<div class="tgroup">${t < 9 ? `${tierBadge(t)} ${TIER_NAME[t]}` : 'Unrated'}</div>` : '') + augRow(a);
+      return (head ? `<div class="tgroup">${tierBadge(t)} ${TIER_NAME[t]}</div>` : '') + augRow(a);
     }).join('') || '<span class="muted">None.</span>';
     more.hidden = shown.length === list.length && !expanded;
     more.textContent = expanded ? 'Show fewer' : `Show all ${list.length}`;

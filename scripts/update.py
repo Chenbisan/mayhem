@@ -352,7 +352,12 @@ class PoolFilter:
 
 def build_champion(f, champ, aug_db, cd_augs, pool):
     slug = champ["id"].lower()
-    items = parse_opgg_items(f.get(OPGG.format(slug=slug, page="items")))
+    try:
+        items = parse_opgg_items(f.get(OPGG.format(slug=slug, page="items")))
+    except ValueError as e:  # no build data yet (small sample early in a patch)
+        prev = load_json(CHAMP_DIR / f"{slug}.json", {})
+        print(f"    op.gg build: {e}; keeping previous build", file=sys.stderr)
+        items = {"core": prev.get("core", []), "boots": prev.get("boots", [])}
     augs = parse_opgg_augments(f.get(OPGG.format(slug=slug, page="augments")))
 
     bchamp = None
