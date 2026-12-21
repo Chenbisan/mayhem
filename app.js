@@ -52,18 +52,29 @@ function renderHome(q = '') {
   const rest = state.champs.filter(c => !fav.has(c.slug) && !hid.has(c.slug) && match(c));
   const hidList = state.champs.filter(c => hid.has(c.slug));
 
+  // Collapsible sections; searching opens them all so matches aren't hidden.
+  const shut = new Set(store.get('mayhem.homeClosed'));
+  const sec = (key, title, body) => `<details class="sec" data-sec="${key}" ${ql || !shut.has(key) ? 'open' : ''}>
+      <summary><h2>${title}</h2></summary>${body}</details>`;
+
   app.innerHTML = `
     <input id="q" class="search" type="search" placeholder="Search champion…" value="${esc(q)}" autocomplete="off">
-    ${favList.length ? `<h2>★ Favorites</h2><div class="grid">${favList.map(tile).join('')}</div>` : ''}
-    <h2>${ql ? 'Results' : 'All champions'} <span class="muted">(${rest.length})</span></h2>
-    <div class="grid">${rest.map(tile).join('') || '<span class="muted">No match.</span>'}</div>
-    ${hidList.length ? `
-      <h2>Hidden <span class="muted">(${hidList.length})</span></h2>
+    ${favList.length ? sec('favs', `★ Favorites <span class="muted">(${favList.length})</span>`,
+      `<div class="grid">${favList.map(tile).join('')}</div>`) : ''}
+    ${sec('all', `${ql ? 'Results' : 'All champions'} <span class="muted">(${rest.length})</span>`,
+      `<div class="grid">${rest.map(tile).join('') || '<span class="muted">No match.</span>'}</div>`)}
+    ${hidList.length ? sec('hidden', `Hidden <span class="muted">(${hidList.length})</span>`, `
       <div class="hidden-list">${hidList.map(c => `<button class="chip" data-unhide="${c.slug}">${esc(c.name)} ✕</button>`).join('')}</div>
       <p class="muted" style="font-size:13px;margin:12px 0 0">Hiding only affects this device. To also stop updating them,
         paste this into <code>config.json</code> (or send it to Claude):</p>
-      <textarea class="code" rows="3" readonly>${esc(JSON.stringify({ exclude: hidList.map(c => c.slug).sort(), delay: 1.0 }, null, 2))}</textarea>` : ''}
+      <textarea class="code" rows="4" readonly>${esc(JSON.stringify({ exclude: hidList.map(c => c.slug).sort(), delay: 1.0, pool: 'KIWI' }, null, 2))}</textarea>`) : ''}
   `;
+  app.querySelectorAll('details.sec').forEach(dt => dt.addEventListener('toggle', () => {
+    if (ql) return;  // don't remember sections that search forced open
+    const c = new Set(store.get('mayhem.homeClosed'));
+    dt.open ? c.delete(dt.dataset.sec) : c.add(dt.dataset.sec);
+    store.set('mayhem.homeClosed', [...c]);
+  }));
   const input = document.getElementById('q');
   input.addEventListener('input', () => {
     const pos = input.selectionStart;
@@ -178,7 +189,7 @@ function renderChamp(d) {
       last = t;
       if (!grouped) return augRow(a);
       const h = head ? `<button class="tgroup ${closed.has(t) ? 'closed' : ''}" data-t="${t}">
-        <span class="caret">▾</span>${tierBadge(t)} ${TIER_NAME[t]} <span class="tcount">${counts[t]}</span></button>` : '';
+        <span class="caret">${closed.has(t) ? '▸' : '▾'}</span>${tierBadge(t)} ${TIER_NAME[t]} <span class="tcount">${counts[t]}</span></button>` : '';
       return h + (closed.has(t) ? '' : augRow(a));
     }).join('') || '<span class="muted">None.</span>';
     more.hidden = grouped || (shown.length === list.length && !expanded);
