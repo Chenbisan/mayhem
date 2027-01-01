@@ -1,6 +1,6 @@
 # Mayhem overlay (Windows)
 
-While a game is running, the overlay watches for the augment pick screen. When offers appear (3 or 4), each card gets a glowing frame in its tier colour, a tier badge on its top edge (best pick starred) and its op.gg rank near the bottom, the same data as the site. It updates after a reroll and hides once you've picked. No key press needed; **F8** forces a scan if it missed one.
+While a game is running, the overlay watches for the augment pick screen. When offers appear (3 or 4), each card gets a glowing frame in its tier colour, a tier badge on its top edge (best pick starred) and its op.gg rank near the bottom. A strip at the top centre shows the champion's core build and best boots with item icons. It's all the same data as the site. It updates after a reroll and hides once you've picked. No key press needed; **F8** forces a scan if it missed one.
 
 ## Set up
 1. Download the zip from the link at the bottom of the site: https://chenbisan.github.io/mayhem/overlay/MayhemOverlay.zip
@@ -16,7 +16,8 @@ While a game is running, the overlay watches for the augment pick screen. When o
 ## How it works
 - **Champion:** read from Riot's local Live Client Data API (`127.0.0.1:2999`), the official read-only endpoint League serves during a game.
 - **Offers:** read with Windows' built-in text recognition from a screenshot of the middle of the screen. The overlay doesn't read or touch game memory.
-- **Tiers:** fetched from this site's data (`chenbisan.github.io/mayhem/data`), so the overlay always matches the site after an update.
+- **Item icons:** from Riot Data Dragon.
+- **Tiers and builds:** fetched from this site's data (`chenbisan.github.io/mayhem/data`), so the overlay always matches the site after an update.
 - No installs: it uses only Windows PowerShell 5.1 and the .NET that ship with Windows 10 and 11.
 
 ## If it doesn't read the offers

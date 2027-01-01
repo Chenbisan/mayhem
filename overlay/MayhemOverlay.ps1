@@ -207,6 +207,77 @@ public static class CardArt {
     }
 }
 
+// Build strip at the top centre: core build (items with arrows) and best boots,
+// each icon with its name under it. W/H: the surface's size in pixels.
+public static class BuildArt {
+    public static void Draw(Graphics g, float W, float H, Image[] core, string[] coreNames, Image boot, string bootName) {
+        int n = core == null ? 0 : core.Length;
+        if (n == 0 && boot == null) return;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        float s = 0.05f * H, slot = 0.115f * H, arrow = 0.022f * H, sep = (boot != null && n > 0) ? 0.03f * H : 0, margin = 0.015f * H;
+        float width = n * slot + Math.Max(0, n - 1) * arrow + sep + (boot != null ? slot : 0) + 2 * margin;
+        float x0 = (W - width) / 2, top = 0.028f * H, bot = 0.138f * H;
+        Color gold = Color.FromArgb(226, 184, 74);
+        using (GraphicsPath p = Rounded(new RectangleF(x0, top, width, bot - top), 0.014f * H)) {
+            using (SolidBrush b = new SolidBrush(Color.FromArgb(215, 14, 17, 23))) g.FillPath(b, p);
+            using (Pen pen = new Pen(Color.FromArgb(150, gold), Math.Max(1.5f, 0.0018f * H))) g.DrawPath(pen, p);
+        }
+        StringFormat sf = new StringFormat();
+        sf.Alignment = StringAlignment.Center; sf.LineAlignment = StringAlignment.Near;
+        sf.Trimming = StringTrimming.EllipsisCharacter; sf.FormatFlags = StringFormatFlags.NoWrap;
+        using (Font fl = new Font("Segoe UI", 0.0135f * H, FontStyle.Bold, GraphicsUnit.Pixel))
+        using (Font fn = new Font("Segoe UI", 0.0122f * H, FontStyle.Bold, GraphicsUnit.Pixel))
+        using (Font fa = new Font("Segoe UI", 0.03f * H, FontStyle.Bold, GraphicsUnit.Pixel))
+        using (SolidBrush goldB = new SolidBrush(gold))
+        using (SolidBrush nameB = new SolidBrush(Color.FromArgb(205, 210, 220)))
+        using (SolidBrush arrowB = new SolidBrush(Color.FromArgb(150, 155, 165))) {
+            float x = x0 + margin, iconY = top + 0.03f * H;
+            float firstCx = 0, lastCx = 0;
+            for (int i = 0; i < n; i++) {
+                float cx = x + slot / 2;
+                if (i == 0) firstCx = cx;
+                lastCx = cx;
+                Item(g, core[i], coreNames[i], cx, iconY, s, slot, H, fn, nameB, sf);
+                x += slot;
+                if (i < n - 1) {
+                    g.DrawString("\u203A", fa, arrowB, new RectangleF(x, top + 0.04f * H, arrow, 0.045f * H), sf);
+                    x += arrow;
+                }
+            }
+            if (n > 0) g.DrawString("CORE BUILD", fl, goldB, new RectangleF((firstCx + lastCx) / 2 - slot, top + 0.006f * H, 2 * slot, 0.022f * H), sf);
+            if (boot != null) {
+                if (n > 0) {
+                    using (Pen pen = new Pen(Color.FromArgb(80, 85, 95), Math.Max(1f, 0.0018f * H)))
+                        g.DrawLine(pen, x + sep / 2, top + 0.012f * H, x + sep / 2, bot - 0.012f * H);
+                    x += sep;
+                }
+                float bcx = x + slot / 2;
+                Item(g, boot, bootName, bcx, iconY, s, slot, H, fn, nameB, sf);
+                g.DrawString("BOOTS", fl, goldB, new RectangleF(bcx - slot / 2, top + 0.006f * H, slot, 0.022f * H), sf);
+            }
+        }
+    }
+    static void Item(Graphics g, Image icon, string name, float cx, float y, float s, float slot, float H, Font f, Brush b, StringFormat sf) {
+        RectangleF r = new RectangleF(cx - s / 2, y, s, s);
+        if (icon != null) g.DrawImage(icon, r);
+        else using (SolidBrush gb = new SolidBrush(Color.FromArgb(60, 64, 72))) g.FillRectangle(gb, r);
+        using (Pen pen = new Pen(Color.FromArgb(90, 80, 50), 2)) g.DrawRectangle(pen, r.X - 1, r.Y - 1, r.Width + 1, r.Height + 1);
+        g.DrawString(name ?? "", f, b, new RectangleF(cx - slot / 2, y + s + 0.003f * H, slot, 0.02f * H), sf);
+    }
+    static GraphicsPath Rounded(RectangleF r, float rad) {
+        GraphicsPath p = new GraphicsPath();
+        float d = rad * 2;
+        p.AddArc(r.X, r.Y, d, d, 180, 90);
+        p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        p.CloseFigure();
+        return p;
+    }
+}
+
 // Full-screen, per-pixel-alpha, click-through window that shows a bitmap.
 public class CardOverlay : Form {
     [StructLayout(LayoutKind.Sequential)] struct PT { public int X, Y; }
@@ -234,13 +305,15 @@ public class CardOverlay : Form {
             return cp;
         }
     }
-    public void ShowCards(Rectangle screen, float[] cx, int[] tier, string[] badge, string[] sub, bool[] best) {
+    public void ShowCards(Rectangle screen, float[] cx, int[] tier, string[] badge, string[] sub, bool[] best,
+                          Image[] core, string[] coreNames, Image boot, string bootName) {
         using (Bitmap bmp = new Bitmap(screen.Width, screen.Height, PixelFormat.Format32bppArgb)) {
             using (Graphics g = Graphics.FromImage(bmp)) {
                 g.Clear(Color.Transparent);
                 float[] local = new float[cx.Length];
                 for (int i = 0; i < cx.Length; i++) local[i] = cx[i] - screen.X;
                 CardArt.Draw(g, screen.Height, local, tier, badge, sub, best);
+                BuildArt.Draw(g, screen.Width, screen.Height, core, coreNames, boot, bootName);
             }
             Bounds = screen;
             IntPtr sdc = GetDC(IntPtr.Zero), mdc = CreateCompatibleDC(sdc);
@@ -476,6 +549,37 @@ function Get-Verdict($offers, $champ) {
     $rows
 }
 
+# Item icons from Riot Data Dragon, cached for the session.
+$script:Icons = @{}; $script:DDragon = $null
+function Get-ItemIcon($id) {
+    $key = [string]$id
+    if (-not $script:Icons.ContainsKey($key)) {
+        $img = $null
+        try {
+            if (-not $script:DDragon) { $script:DDragon = (Invoke-RestMethod -Uri "$DataUrl/meta.json" -TimeoutSec 10).ddragon }
+            $bytes = (New-Object Net.WebClient).DownloadData("https://ddragon.leagueoflegends.com/cdn/$($script:DDragon)/img/item/$key.png")
+            $ms = New-Object IO.MemoryStream (, $bytes)
+            $tmp = [System.Drawing.Image]::FromStream($ms)
+            $img = New-Object System.Drawing.Bitmap $tmp   # copy, so the stream can close
+            $tmp.Dispose(); $ms.Dispose()
+        } catch { }
+        $script:Icons[$key] = $img   # $null on failure: drawn as a grey square
+    }
+    $script:Icons[$key]
+}
+
+# Core build + best boots for the build strip (same as the champion page).
+function Get-BuildArgs($champ) {
+    $core = @(); if ($champ.core -and @($champ.core).Count) { $core = @(@($champ.core)[0]) }
+    $boot = if ($champ.boots -and @($champ.boots).Count) { @($champ.boots)[0] } else { $null }
+    @{
+        Core      = [System.Drawing.Image[]]@($core | ForEach-Object { Get-ItemIcon $_.id })
+        CoreNames = [string[]]@($core | ForEach-Object { $_.name })
+        Boot      = if ($boot) { Get-ItemIcon $boot.id } else { $null }
+        BootName  = if ($boot) { [string]$boot.name } else { '' }
+    }
+}
+
 # Arrays for CardArt / CardOverlay from verdict rows.
 $TierWord = @{ 1 = 'BEST'; 2 = 'STRONG'; 3 = 'OKAY'; 4 = 'WEAK'; 5 = 'AVOID' }
 function Get-CardArgs($rows) {
@@ -520,6 +624,8 @@ if ($Calibrate -or $Image) {
             $g = [System.Drawing.Graphics]::FromImage($full)
             $a = Get-CardArgs $rows
             [CardArt]::Draw($g, [float]$full.Height, $a.CX, $a.Tier, $a.Badge, $a.Sub, $a.Best)
+            $b = Get-BuildArgs $champ
+            [BuildArt]::Draw($g, [float]$full.Width, [float]$full.Height, $b.Core, $b.CoreNames, $b.Boot, $b.BootName)
             $g.Dispose()
             $prev = [IO.Path]::ChangeExtension((Resolve-Path $Image).Path, $null).TrimEnd('.') + '-overlay.png'
             $full.Save($prev, [System.Drawing.Imaging.ImageFormat]::Png); $full.Dispose()
@@ -549,9 +655,11 @@ $Star  = [string][char]0x2605
 $Dot   = [string][char]0x00B7   # kept out of the source: PowerShell 5.1 misreads non-ASCII in BOM-less files
 
 $cards = New-Object CardOverlay
-function Show-Cards($rows) {
+function Show-Cards($rows, $champ) {
     $a = Get-CardArgs $rows
-    $cards.ShowCards([System.Windows.Forms.Screen]::PrimaryScreen.Bounds, $a.CX, $a.Tier, $a.Badge, $a.Sub, $a.Best)
+    $b = Get-BuildArgs $champ
+    $cards.ShowCards([System.Windows.Forms.Screen]::PrimaryScreen.Bounds, $a.CX, $a.Tier, $a.Badge, $a.Sub, $a.Best,
+        $b.Core, $b.CoreNames, $b.Boot, $b.BootName)
 }
 function Hide-All { $cards.Hide(); $form.Hide() }
 
@@ -634,7 +742,7 @@ function Invoke-Scan {
         if (-not $r.Rows.Count) {
             Show-Panel $r.Title @() "Couldn't read the offers. Open the augment screen, then press $HotkeyName."
         } else {
-            Show-Cards $r.Rows
+            Show-Cards $r.Rows $r.Champ
             if ($r.Rows.Count -lt 3) { Show-Panel $r.Title @() "Missing an offer? Press $HotkeyName again to rescan." }
             # Let the automatic loop clear the frames once you've picked.
             $script:Shown = ($r.Rows | ForEach-Object { $_.Name }) -join '|'
@@ -683,7 +791,7 @@ function Invoke-AutoScan {
             $script:Until = $now.AddSeconds($WindowSec)   # offer still open (you can pick later)
             $key = ($r.Rows | ForEach-Object { $_.Name }) -join '|'
             if ($key -ne $script:Shown) {
-                Show-Cards $r.Rows
+                Show-Cards $r.Rows $r.Champ
                 $script:Shown = $key
             }
         } elseif ($script:Shown) {
