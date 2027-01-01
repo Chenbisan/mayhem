@@ -45,7 +45,9 @@ $ErrorActionPreference = 'Stop'
 $HotkeyName  = 'F8'        # any System.Windows.Forms.Keys name (F7, F9, Insert, ...)
 $DataUrl     = 'https://chenbisan.github.io/mayhem/data'
 # Capture area as fractions of the primary screen: left, top, width, height.
-$Region      = @{ X = 0.12; Y = 0.12; W = 0.76; H = 0.66 }
+# Just the strip holding the card titles (cards centre on screen; width leaves room for 4 offers).
+# Reading only the titles keeps OCR fast and keeps description text from matching augment names.
+$Region      = @{ X = 0.10; Y = 0.355; W = 0.80; H = 0.075 }
 $ShowSeconds = 20          # a manual (hotkey) result hides itself after this long
 $AugmentLevels = @(3, 7, 11, 15, 21)  # levels that bring an augment offer (21 only on some map themes)
 $WindowSec   = 120         # after such a level: keep looking this long for the offer screen
@@ -185,7 +187,7 @@ function Get-OcrEngine {
 # Returns OCR lines: text plus centre position in the captured bitmap's pixels.
 function Invoke-Ocr([System.Drawing.Bitmap]$bmp) {
     $max   = [Windows.Media.Ocr.OcrEngine]::MaxImageDimension
-    $scale = [Math]::Min(1.5, $max / [double][Math]::Max($bmp.Width, $bmp.Height))   # upscale small text
+    $scale = [Math]::Min(2.0, $max / [double][Math]::Max($bmp.Width, $bmp.Height))   # upscale small text
     $w = [int]($bmp.Width * $scale); $h = [int]($bmp.Height * $scale)
     $big = New-Object System.Drawing.Bitmap $w, $h
     $g = [System.Drawing.Graphics]::FromImage($big)
