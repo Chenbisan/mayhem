@@ -47,9 +47,19 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# Small log for troubleshooting: %TEMP%\mayhem-overlay.log (kept under ~512 KB).
+$script:LogPath = Join-Path $env:TEMP 'mayhem-overlay.log'
+function Write-Log([string]$msg) {
+    try {
+        if ((Test-Path $script:LogPath) -and (Get-Item $script:LogPath).Length -gt 512KB) { Remove-Item $script:LogPath }
+        Add-Content -Path $script:LogPath -Value ("{0:yyyy-MM-dd HH:mm:ss} [{1}] {2}" -f (Get-Date), $PID, $msg)
+    } catch { }
+}
+
 # One copy at a time (the auto-start task and a manual start can overlap).
 $script:Mutex = New-Object System.Threading.Mutex($false, 'Local\MayhemOverlay')
-if (-not $Image -and -not $Calibrate -and -not $script:Mutex.WaitOne(0)) { return }
+if (-not $Image -and -not $Calibrate -and -not $script:Mutex.WaitOne(0)) { Write-Log 'Already running; this copy exits.'; return }
+if (-not $Image -and -not $Calibrate) { Write-Log ("Started (WithClient={0}, Champion='{1}')" -f [bool]$WithClient, $Champion) }
 
 # ------------------------------------------------------------------ settings
 $HotkeyName  = 'F8'        # any System.Windows.Forms.Keys name (F7, F9, Insert, ...)
@@ -88,6 +98,13 @@ using System.Windows.Forms;
 
 public static class MayhemNative {
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+
+    // Re-assert always-on-top without taking focus; a borderless game can push overlays behind it.
+    public static void KeepOnTop(Form f) {
+        if (f != null && f.Visible && f.IsHandleCreated)
+            SetWindowPos(f.Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0200); // HWND_TOPMOST; NOSIZE|NOMOVE|NOACTIVATE|NOOWNERZORDER
+    }
 
     // The Live Client Data API uses Riot's self-signed certificate. Accept it
     // for 127.0.0.1 only; every other host keeps normal validation.
@@ -770,71 +787,88 @@ function Invoke-Scan {
             # Let the automatic loop clear the frames once you've picked.
             $script:Shown = ($r.Rows | ForEach-Object { $_.Name }) -join '|'
             $script:Until = (Get-Date).AddSeconds($WindowSec); $script:Misses = 0
+            if ($script:Pending -lt 1) { $script:Pending = 1 }
         }
     } catch {
         Show-Panel 'Mayhem overlay' @() "Error: $($_.Exception.Message)"
+        Write-Log "F8 error: $($_.Exception.Message)"
     }
 }
 
-# Automatic: reads the screen only around augment levels.
+# Automatic: reads the screen only while an augment offer is owed.
+# Each augment level reached adds one owed offer (you may pick it later, e.g. back at base);
+# each offer screen that appears and then closes pays one off. While an offer is owed the
+# screen strip is read every second for the first 2 minutes, then every 2 seconds.
 $script:Slug = $null; $script:Level = 0; $script:Until = [datetime]::MinValue
-$script:Shown = ''; $script:Misses = 0; $script:Busy = $false
+$script:Pending = 0; $script:Shown = ''; $script:Misses = 0; $script:Busy = $false
 function Invoke-AutoScan {
     if ($script:Busy) { return }
     $script:Busy = $true
     try {
+        foreach ($w in @($cards, $corner, $form)) { [MayhemNative]::KeepOnTop($w) }
         $now = Get-Date
         if ($Champion) {
             # Test mode without a game: always looking.
-            $script:Slug = $Champion.ToLower(); $script:Until = $now.AddSeconds(5)
+            $script:Slug = $Champion.ToLower(); $script:Until = $now.AddSeconds(5); $script:Pending = 1
             Show-Corner $script:Slug
         } else {
             $g = Get-GameState $script:Slug
             if (-not $g) {
                 $scanTimer.Interval = $IdleMs
+                if ($script:Slug) { Write-Log 'Game ended.' }
                 if ($WithClient -and -not (Get-Process -Name 'LeagueClient', 'LeagueClientUx', 'League of Legends' -ErrorAction SilentlyContinue)) {
                     # Client and game closed: shut down (started by the auto-start task).
+                    Write-Log 'League client closed; exiting.'
                     $scanTimer.Stop(); $tray.Visible = $false; [System.Windows.Forms.Application]::Exit(); return
                 }
                 if ($script:Shown) { Hide-All; $script:Shown = '' }
                 if ($script:CornerFor) { Hide-Corner }
-                $script:Slug = $null; $script:Level = 0; $script:Until = [datetime]::MinValue
+                $script:Slug = $null; $script:Level = 0; $script:Until = [datetime]::MinValue; $script:Pending = 0
                 return
             }
             if (-not $script:Slug) {
-                # First sight of this game (or started mid-game): look once in case an offer is waiting.
-                $script:Until = $now.AddSeconds($WindowSec)
-            } elseif ($g.Level -gt $script:Level -and
-                      ($AugmentLevels | Where-Object { $_ -gt $script:Level -and $_ -le $g.Level })) {
-                $script:Until = $now.AddSeconds($WindowSec)
+                # First sight of this game (or started mid-game): assume one offer may be waiting.
+                $script:Pending = 1; $script:Until = $now.AddSeconds($WindowSec)
+                Write-Log "Game found: $($g.Slug), level $($g.Level)."
+            } elseif ($g.Level -gt $script:Level) {
+                $crossed = @($AugmentLevels | Where-Object { $_ -gt $script:Level -and $_ -le $g.Level }).Count
+                if ($crossed) {
+                    $script:Pending += $crossed; $script:Until = $now.AddSeconds($WindowSec)
+                    Write-Log "Level $($g.Level): augment offer owed (pending $($script:Pending))."
+                }
             }
             $script:Slug = $g.Slug; $script:Level = $g.Level
             Show-Corner $script:Slug
         }
 
-        if ($now -ge $script:Until -and -not $script:Shown) { $scanTimer.Interval = $LevelMs; return }
-        $scanTimer.Interval = $ScanMs
+        if ($script:Pending -le 0 -and -not $script:Shown -and $now -ge $script:Until) { $scanTimer.Interval = $LevelMs; return }
+        $scanTimer.Interval = if ($script:Shown -or $now -lt $script:Until) { $ScanMs } else { $LevelMs }
 
         $r = Get-Offers $script:Slug
         if ($r.Rows.Count -ge 2) {   # two matches = the offer screen, not stray text
             $script:Misses = 0
-            $script:Until = $now.AddSeconds($WindowSec)   # offer still open (you can pick later)
             $key = ($r.Rows | ForEach-Object { $_.Name }) -join '|'
             if ($key -ne $script:Shown) {
                 Show-Cards $r.Rows
+                if (-not $script:Shown) { Write-Log "Offers: $($key -replace '\|', ', ')" }
                 $script:Shown = $key
             }
         } elseif ($script:Shown) {
-            # Picked. Hide after two empty reads in a row so one bad read doesn't flicker,
-            # then stop reading the screen until the next augment level.
+            # Offer screen closed (picked). Hide after two empty reads in a row so one bad read
+            # doesn't flicker. Keep looking fast for a minute: another owed offer, or the same
+            # screen reopened, often follows.
             $script:Misses++
             if ($script:Misses -ge 2) {
                 Hide-All; $script:Shown = ''; $script:Misses = 0
-                if (-not $Champion) { $script:Until = $now }
+                if (-not $Champion) {
+                    $script:Pending = [Math]::Max(0, $script:Pending - 1)
+                    $script:Until = $now.AddSeconds(60)
+                    Write-Log "Offer screen closed (pending $($script:Pending))."
+                }
             }
         }
     } catch {
-        # Transient (game loading, network blip): try again next tick.
+        Write-Log "Scan error: $($_.Exception.Message)"   # transient (game loading, network blip): retry next tick
     } finally { $script:Busy = $false }
 }
 
@@ -852,7 +886,8 @@ $tray.Icon = [System.Drawing.SystemIcons]::Information
 $tray.Text = "Mayhem overlay ($HotkeyName)"
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
 $null = $menu.Items.Add("Scan now ($HotkeyName)", $null, { Invoke-Scan })
-$null = $menu.Items.Add('Exit', $null, { $scanTimer.Stop(); $tray.Visible = $false; [System.Windows.Forms.Application]::Exit() })
+$null = $menu.Items.Add('Open log', $null, { if (Test-Path $script:LogPath) { Start-Process notepad.exe $script:LogPath } })
+$null = $menu.Items.Add('Exit', $null, { Write-Log 'Exit from tray.'; $scanTimer.Stop(); $tray.Visible = $false; [System.Windows.Forms.Application]::Exit() })
 $tray.ContextMenuStrip = $menu
 $tray.Visible = $true
 

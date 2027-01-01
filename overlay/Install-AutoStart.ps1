@@ -18,10 +18,15 @@
 
 .PARAMETER Uninstall
   Remove the task and restore the audit policy.
+
+.PARAMETER Check
+  Report what Windows sees: the task and its last result, the audit policy,
+  recent League client start events, and the end of the overlay's log.
 #>
 param(
     [string]$LeaguePath,
-    [switch]$Uninstall
+    [switch]$Uninstall,
+    [switch]$Check
 )
 
 $ErrorActionPreference = 'Stop'
@@ -38,8 +43,17 @@ if (-not $admin) {
     $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$($MyInvocation.MyCommand.Path)`"")
     if ($LeaguePath) { $argList += @('-LeaguePath', "`"$LeaguePath`"") }
     if ($Uninstall)  { $argList += '-Uninstall' }
+    if ($Check)      { $argList += '-Check' }
     Start-Process powershell.exe -Verb RunAs -ArgumentList $argList
     return
+}
+
+# Recent "program started" events for LeagueClient.exe, newest first (Security log, needs admin).
+function Get-LeagueStarts([int]$max = 5) {
+    @(Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 4688 } -MaxEvents 5000 -ErrorAction SilentlyContinue |
+        Where-Object { $_.Properties[5].Value -like '*\LeagueClient.exe' } |
+        Select-Object -First $max |
+        ForEach-Object { [pscustomobject]@{ Time = $_.TimeCreated; Path = [string]$_.Properties[5].Value } })
 }
 
 function Get-AuditSetting {
@@ -47,6 +61,29 @@ function Get-AuditSetting {
 }
 
 try {
+    if ($Check) {
+        $t = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+        if (-not $t) { Write-Host "Task: not installed. Run Install-AutoStart." -ForegroundColor Yellow }
+        else {
+            $i = $t | Get-ScheduledTaskInfo
+            $sub = ([xml]$t.Triggers[0].Subscription).QueryList.Query.Select.'#text'
+            Write-Host "Task: $($t.State)"
+            Write-Host ("  Last run:    {0}   result: 0x{1:X}  (0x0 = OK, 0x41303 = never run)" -f $i.LastRunTime, $i.LastTaskResult)
+            Write-Host "  Watches for: $([regex]::Match($sub, "NewProcessName'\]='([^']+)'").Groups[1].Value)"
+            Write-Host "  Runs:        $($t.Actions[0].Execute) $($t.Actions[0].Arguments)"
+        }
+        Write-Host "Audit Process Creation: $(Get-AuditSetting)"
+        $starts = Get-LeagueStarts
+        if ($starts.Count) {
+            Write-Host 'League client starts Windows logged (newest first):'
+            $starts | ForEach-Object { Write-Host ("  {0}  {1}" -f $_.Time, $_.Path) }
+        } else { Write-Host 'League client starts Windows logged: none yet (start the client, then check again).' -ForegroundColor Yellow }
+        $log = Join-Path $env:TEMP 'mayhem-overlay.log'
+        if (Test-Path $log) { Write-Host "`nOverlay log (last 15 lines, $log):"; Get-Content $log -Tail 15 | ForEach-Object { Write-Host "  $_" } }
+        else { Write-Host "`nOverlay log: none yet ($log) - the overlay hasn't started since this update." }
+        return
+    }
+
     if ($Uninstall) {
         if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
             Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
@@ -74,7 +111,6 @@ try {
         }
     }
     $LeaguePath = (Resolve-Path $LeaguePath).Path
-    Write-Host "League client: $LeaguePath"
 
     # 1. Log program starts (event 4688).
     $before = Get-AuditSetting
@@ -83,6 +119,11 @@ try {
     if ((Get-AuditSetting) -ne $before -and -not (Test-Path $marker)) {
         Set-Content -Path $marker -Value "Audit Process Creation was '$before' before Install-AutoStart.ps1 turned it on."
     }
+    # The trigger must match the path exactly as Windows logs it; use a logged start if there is one.
+    $logged = Get-LeagueStarts 1
+    if ($logged.Count -and $logged[0].Path -ieq $LeaguePath) { $LeaguePath = $logged[0].Path }
+    elseif ($logged.Count) { Write-Host "Note: Windows logged the client at $($logged[0].Path); using that."; $LeaguePath = $logged[0].Path }
+    Write-Host "League client: $LeaguePath"
 
     # 2. Task: on event 4688 for exactly this LeagueClient.exe, start the overlay for this user.
     $query = "<QueryList><Query Id=`"0`" Path=`"Security`"><Select Path=`"Security`">" +
