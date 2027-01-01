@@ -28,6 +28,11 @@
   instead of the live screen. Prints what it read and what it matched, then
   exits. Needs -Champion.
 
+.PARAMETER WithClient
+  Close automatically once the League client and game have both closed. Used by
+  the auto-start task (Install-AutoStart.ps1), which starts the overlay when the
+  client launches.
+
 .PARAMETER Calibrate
   Save exactly what F8 would capture to your Desktop (mayhem-capture.png),
   print the text OCR reads from it, and exit. Use it on the augment screen
@@ -36,10 +41,15 @@
 param(
     [string]$Champion,
     [string]$Image,
-    [switch]$Calibrate
+    [switch]$Calibrate,
+    [switch]$WithClient
 )
 
 $ErrorActionPreference = 'Stop'
+
+# One copy at a time (the auto-start task and a manual start can overlap).
+$script:Mutex = New-Object System.Threading.Mutex($false, 'Local\MayhemOverlay')
+if (-not $Image -and -not $Calibrate -and -not $script:Mutex.WaitOne(0)) { return }
 
 # ------------------------------------------------------------------ settings
 $HotkeyName  = 'F8'        # any System.Windows.Forms.Keys name (F7, F9, Insert, ...)
@@ -782,6 +792,10 @@ function Invoke-AutoScan {
             $g = Get-GameState $script:Slug
             if (-not $g) {
                 $scanTimer.Interval = $IdleMs
+                if ($WithClient -and -not (Get-Process -Name 'LeagueClient', 'LeagueClientUx', 'League of Legends' -ErrorAction SilentlyContinue)) {
+                    # Client and game closed: shut down (started by the auto-start task).
+                    $scanTimer.Stop(); $tray.Visible = $false; [System.Windows.Forms.Application]::Exit(); return
+                }
                 if ($script:Shown) { Hide-All; $script:Shown = '' }
                 if ($script:CornerFor) { Hide-Corner }
                 $script:Slug = $null; $script:Level = 0; $script:Until = [datetime]::MinValue
@@ -842,7 +856,9 @@ $null = $menu.Items.Add('Exit', $null, { $scanTimer.Stop(); $tray.Visible = $fal
 $tray.ContextMenuStrip = $menu
 $tray.Visible = $true
 
-if ($form.HotkeyOk) {
+if ($WithClient -and $form.HotkeyOk) {
+    # Auto-started with the client: start quietly.
+} elseif ($form.HotkeyOk) {
     $tray.ShowBalloonTip(4000, 'Mayhem overlay running', "Augment ratings pop up automatically in game. $HotkeyName forces a scan. Exit from this tray icon.", 'Info')
 } else {
     $tray.ShowBalloonTip(6000, 'Mayhem overlay running', "Automatic scanning is on, but $HotkeyName is taken by another app. Change `$HotkeyName at the top of the script.", 'Warning')
