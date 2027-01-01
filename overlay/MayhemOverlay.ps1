@@ -47,7 +47,7 @@ $DataUrl     = 'https://chenbisan.github.io/mayhem/data'
 # Capture area as fractions of the primary screen: left, top, width, height.
 $Region      = @{ X = 0.12; Y = 0.12; W = 0.76; H = 0.66 }
 $ShowSeconds = 20          # a manual (hotkey) result hides itself after this long
-$AugmentLevels = @(3, 7, 11, 15)  # levels that bring an augment offer
+$AugmentLevels = @(3, 7, 11, 15, 21)  # levels that bring an augment offer (21 only on some map themes)
 $WindowSec   = 120         # after such a level: keep looking this long for the offer screen
 $ScanMs      = 1000        # while looking: how often to read the screen
 $LevelMs     = 2000        # in a game otherwise: how often to check your level (no screen reads)

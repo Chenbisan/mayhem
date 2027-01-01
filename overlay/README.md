@@ -10,7 +10,7 @@ While a game is running, the overlay watches for the augment pick screen. When o
 ## Use
 - Double-click `Start-MayhemOverlay.cmd`. A tray icon appears.
 - In game, the panel appears by itself on the augment screen and hides after you pick.
-- It reads the screen only around augment levels (3, 7, 11, 15, set by `$AugmentLevels`): once a second from reaching the level until you've picked, for at most 2 min if no offer shows up. Otherwise it checks your level every 2 s through the local game API (no screen reads), and outside a game whether one started every 5 s.
+- It reads the screen only around augment levels (3, 7, 11, 15, and 21 on some map themes; set by `$AugmentLevels`): once a second from reaching the level until you've picked, for at most 2 min if no offer shows up. Otherwise it checks your level every 2 s through the local game API (no screen reads), and outside a game whether one started every 5 s.
 - Quit from the tray icon: right-click it, then **Exit**. The overlay doesn't start with Windows and doesn't run when you haven't started it.
 
 ## How it works
