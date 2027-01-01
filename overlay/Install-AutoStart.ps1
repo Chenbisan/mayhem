@@ -31,19 +31,38 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $here     = Split-Path -Parent $MyInvocation.MyCommand.Path
-$overlay  = Join-Path $here 'MayhemOverlay.ps1'
+# The task runs the overlay from a local folder: admin windows don't see mapped drives (e.g. V:),
+# and the folder you extracted to may move. Setup copies the scripts here first.
+$local    = Join-Path $env:LOCALAPPDATA 'MayhemOverlay'
+$overlay  = Join-Path $local 'MayhemOverlay.ps1'
 # Present = this script turned auditing on. Kept in a fixed place so any copy of the folder can undo it.
 $marker   = Join-Path $env:ProgramData 'MayhemOverlay\autostart-enabled-audit.txt'
 $oldMarker = Join-Path $here 'autostart-enabled-audit.txt'   # where earlier versions kept it
 $TaskName = 'Mayhem overlay (with League client)'
 $AuditId  = '{0CCE922B-69AE-11D9-BED3-505054503030}'         # "Audit Process Creation" (language-independent)
 
-# Re-run elevated if needed, keeping the arguments.
+# Copy the scripts to the local folder, so the admin window (and later the task) can reach them.
+if ($here -ne $local) {
+    if (-not $Check -and -not $Uninstall -and -not (Test-Path -LiteralPath (Join-Path $here 'MayhemOverlay.ps1'))) {
+        Write-Host "MayhemOverlay.ps1 not found next to this script ($here)." -ForegroundColor Red
+        Read-Host 'Press Enter to close'; exit 1
+    }
+    New-Item -ItemType Directory -Path $local -Force | Out-Null
+    foreach ($f in 'MayhemOverlay.ps1', 'Install-AutoStart.ps1', 'README.md') {
+        $src = Join-Path $here $f
+        if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination (Join-Path $local $f) -Force }
+    }
+    Get-ChildItem -LiteralPath $local -File | Unblock-File -ErrorAction SilentlyContinue
+    Write-Host "Copied the overlay to $local"
+}
+$self = if (Test-Path -LiteralPath (Join-Path $local 'Install-AutoStart.ps1')) { Join-Path $local 'Install-AutoStart.ps1' } else { $MyInvocation.MyCommand.Path }
+
+# Re-run elevated if needed (from the local copy, which the admin window can see), keeping the arguments.
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
     [Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $admin) {
     # -NoExit: the admin window stays open even if something fails early, so errors can be read.
-    $argList = @('-NoExit', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$($MyInvocation.MyCommand.Path)`"")
+    $argList = @('-NoExit', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$self`"")
     if ($LeaguePath) { $argList += @('-LeaguePath', "`"$LeaguePath`"") }
     if ($Uninstall)  { $argList += '-Uninstall' }
     if ($Check)      { $argList += '-Check' }
@@ -113,10 +132,14 @@ try {
             Remove-Item (Split-Path $marker) -ErrorAction SilentlyContinue   # folder, if now empty
             Write-Host 'Turned "Audit Process Creation" back off.'
         }
+        if (Test-Path -LiteralPath $local) {
+            Remove-Item -LiteralPath $local -Recurse -Force -ErrorAction SilentlyContinue
+            Write-Host "Removed the local copy in $local."
+        }
         return
     }
 
-    if (-not (Test-Path $overlay)) { throw "MayhemOverlay.ps1 not found next to this script ($here)." }
+    if (-not (Test-Path -LiteralPath $overlay)) { throw "MayhemOverlay.ps1 not found in $local. Run Install-AutoStart from the extracted folder." }
 
     # Where is LeagueClient.exe? The event names the full path, so it must be exact.
     if (-not $LeaguePath) {
@@ -193,9 +216,10 @@ try {
     $existing = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
     Register-ScheduledTask -TaskName $TaskName -Xml $xml -Force | Out-Null   # replaces an earlier version's task
     if ($existing) { Write-Host "Replaced the existing task from the earlier version." }
-    Unblock-File -Path $overlay -ErrorAction SilentlyContinue
+    Unblock-File -LiteralPath $overlay -ErrorAction SilentlyContinue
     Write-Host "`nDone. The overlay will start with the League client and close when it closes."
-    Write-Host "If you move this folder, run Install-AutoStart again. To undo: Uninstall-AutoStart."
+    Write-Host "It runs the copy in $local. After downloading a new version, run Install-AutoStart again to update that copy."
+    Write-Host "To undo: Uninstall-AutoStart."
 } catch {
     Write-Host "`nFailed: $($_.Exception.Message)" -ForegroundColor Red
 } finally {

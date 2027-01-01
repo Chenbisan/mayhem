@@ -18,9 +18,10 @@ Double-click `Install-AutoStart.cmd` once and approve the admin prompt. From the
 
 How it works: the setup turns on Windows' "Audit Process Creation" policy, so Windows logs an event when a program starts. It then creates a scheduled task, "Mayhem overlay (with League client)", triggered by that event for `LeagueClient.exe` only.
 
-- **Moving the folder or reinstalling League somewhere else:** run `Install-AutoStart.cmd` again.
+- **Where it runs from:** setup copies the overlay to `%LOCALAPPDATA%\MayhemOverlay` and runs it from there, so the folder you extracted to can be anywhere, mapped drives included.
+- **After downloading a new version, or reinstalling League somewhere else:** run `Install-AutoStart.cmd` again.
 - **Not starting?** Run `Check-AutoStart.cmd` and send the output.
-- **Undo:** run `Uninstall-AutoStart.cmd`. It removes the task, and turns the audit policy back off if the setup had turned it on.
+- **Undo:** run `Uninstall-AutoStart.cmd`. It removes the task and the local copy, and turns the audit policy back off if the setup had turned it on.
 - **Finding League:** if League isn't installed in `C:\Riot Games\League of Legends`, have the client open when you run the setup so it can find it.
 
 ## How it works
