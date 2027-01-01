@@ -36,6 +36,9 @@ Then commit and push `data/`. A full run is ~520 requests at 1 s spacing (~9 min
 
 Slugs are Data Dragon ids lower-cased (`monkeyking` = Wukong, `nunu`, `renata`). Excluded champions aren't fetched and drop out of the list. In the app, **Hide** on a champion page hides it on that device and the home page shows the matching `config.json` text to copy.
 
+## In-game overlay
+Windows overlay that rates your three augment offers on F8: see [overlay/README.md](overlay/README.md).
+
 ## Local
 
 ```sh

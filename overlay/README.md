@@ -1,0 +1,44 @@
+# Mayhem overlay (Windows)
+
+Press **F8** on the augment pick screen. A small panel at the top of the screen shows your three offers, each with the same Blitz tier and op.gg rank as the site. The best pick is starred.
+
+## Set up
+1. Download `MayhemOverlay.ps1` and `Start-MayhemOverlay.cmd` into the same folder.
+2. Right-click `MayhemOverlay.ps1`, choose Properties, tick **Unblock**, then click OK. Windows blocks scripts downloaded from the web until you do.
+3. Set League's Window Mode to **Borderless**. The panel can't draw over exclusive Fullscreen.
+
+## Use
+- Double-click `Start-MayhemOverlay.cmd`. A tray icon appears.
+- In game, open the augment screen and press F8. Press F8 again after a reroll.
+- The panel hides itself after 20 s.
+- Quit from the tray icon: right-click it, then **Exit**. The overlay doesn't start with Windows and doesn't run when you haven't started it.
+
+## How it works
+- **Champion:** read from Riot's local Live Client Data API (`127.0.0.1:2999`), the official read-only endpoint League serves during a game.
+- **Offers:** read with Windows' built-in text recognition from a screenshot of the middle of the screen. The overlay doesn't read or touch game memory.
+- **Tiers:** fetched from this site's data (`chenbisan.github.io/mayhem/data`), so the overlay always matches the site after an update.
+- No installs: it uses only Windows PowerShell 5.1 and the .NET that ship with Windows 10 and 11.
+
+## If it doesn't read the offers
+Run these from a PowerShell window in the folder.
+
+```powershell
+# On the augment screen: saves what F8 captures to your Desktop and prints what it read
+powershell -STA -ExecutionPolicy Bypass -File .\MayhemOverlay.ps1 -Calibrate
+```
+
+```powershell
+# Outside a game: test against a full-screen screenshot
+powershell -STA -ExecutionPolicy Bypass -File .\MayhemOverlay.ps1 -Image .\shot.png -Champion jinx
+```
+
+You can change these settings at the top of the script:
+
+| Setting | What it does |
+|---|---|
+| `$HotkeyName` | The scan key |
+| `$Region` | The capture area, as fractions of the screen |
+| `$MinScore` | How strictly text must match an augment name |
+| `$ShowSeconds` | How long the panel stays up |
+
+If OCR fails, add **English** under Settings > Time & language > Language & region.
