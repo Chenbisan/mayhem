@@ -3,8 +3,8 @@
 While a game is running, the overlay watches for the augment pick screen. When offers appear (3 or 4), a small panel at the top of the screen shows each one's Blitz tier and op.gg rank, the same as the site, with the best pick starred. It updates after a reroll and hides once you've picked. No key press needed; **F8** forces a scan if it missed one.
 
 ## Set up
-1. Download `MayhemOverlay.ps1` and `Start-MayhemOverlay.cmd` into the same folder.
-2. Right-click `MayhemOverlay.ps1`, choose Properties, tick **Unblock**, then click OK. Windows blocks scripts downloaded from the web until you do.
+1. Download the zip from the link at the bottom of the site: https://chenbisan.github.io/mayhem/overlay/MayhemOverlay.zip
+2. Right-click the zip, choose Properties, tick **Unblock**, click OK, then choose Extract All. Unblocking the zip first means everything extracted from it is unblocked too; Windows blocks scripts downloaded from the web until you do.
 3. Set League's Window Mode to **Borderless**. The panel can't draw over exclusive Fullscreen.
 
 ## Use
