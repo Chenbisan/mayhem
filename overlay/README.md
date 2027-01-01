@@ -14,7 +14,7 @@ While a game is running, the overlay watches for the augment pick screen. When o
 - Quit from the tray icon: right-click it, then **Exit**. It doesn't start with Windows; to have it start and stop with each game, see below.
 
 ## Start with each game (optional)
-Download the separate auto-start zip (https://chenbisan.github.io/mayhem/overlay/MayhemOverlay-AutoStart.zip), extract it into the same folder as the overlay, then double-click `Install-AutoStart.cmd` once and approve the admin prompt. From then on the overlay starts when a game launches and closes when the game ends. Nothing runs between games, not even with the client open: Windows' Task Scheduler starts it.
+Double-click `Install-AutoStart.cmd` once and approve the admin prompt. From then on the overlay starts when a game launches and closes when the game ends. Nothing runs between games, not even with the client open: Windows' Task Scheduler starts it.
 
 How it works: the setup turns on Windows' "Audit Process Creation" policy, so Windows logs an event when a program starts. It then creates a scheduled task, "Mayhem overlay (with League game)", triggered by that event for the game (`Game\League of Legends.exe`) only.
 
