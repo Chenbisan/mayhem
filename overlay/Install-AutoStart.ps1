@@ -32,7 +32,9 @@ param(
 $ErrorActionPreference = 'Stop'
 $here     = Split-Path -Parent $MyInvocation.MyCommand.Path
 $overlay  = Join-Path $here 'MayhemOverlay.ps1'
-$marker   = Join-Path $here 'autostart-enabled-audit.txt'   # present = this script turned auditing on
+# Present = this script turned auditing on. Kept in a fixed place so any copy of the folder can undo it.
+$marker   = Join-Path $env:ProgramData 'MayhemOverlay\autostart-enabled-audit.txt'
+$oldMarker = Join-Path $here 'autostart-enabled-audit.txt'   # where earlier versions kept it
 $TaskName = 'Mayhem overlay (with League client)'
 $AuditId  = '{0CCE922B-69AE-11D9-BED3-505054503030}'         # "Audit Process Creation" (language-independent)
 
@@ -56,11 +58,20 @@ function Get-LeagueStarts([int]$max = 5) {
         ForEach-Object { [pscustomobject]@{ Time = $_.TimeCreated; Path = [string]$_.Properties[5].Value } })
 }
 
+# Carry over the note from an earlier version's folder.
+function Move-OldMarker {
+    if ((Test-Path $oldMarker) -and -not (Test-Path $marker)) {
+        New-Item -ItemType Directory -Path (Split-Path $marker) -Force | Out-Null
+        Move-Item $oldMarker $marker
+    } elseif (Test-Path $oldMarker) { Remove-Item $oldMarker }
+}
+
 function Get-AuditSetting {
     ((auditpol /get /subcategory:$AuditId /r) | ConvertFrom-Csv | Select-Object -First 1).'Inclusion Setting'
 }
 
 try {
+    if (-not $Check) { Move-OldMarker }
     if ($Check) {
         $t = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
         if (-not $t) { Write-Host "Task: not installed. Run Install-AutoStart." -ForegroundColor Yellow }
@@ -94,6 +105,7 @@ try {
         if (Test-Path $marker) {
             auditpol /set /subcategory:$AuditId /success:disable | Out-Null
             Remove-Item $marker
+            Remove-Item (Split-Path $marker) -ErrorAction SilentlyContinue   # folder, if now empty
             Write-Host 'Turned "Audit Process Creation" back off.'
         }
         return
@@ -117,6 +129,7 @@ try {
     auditpol /set /subcategory:$AuditId /success:enable | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Could not turn on "Audit Process Creation" (auditpol failed).' }
     if ((Get-AuditSetting) -ne $before -and -not (Test-Path $marker)) {
+        New-Item -ItemType Directory -Path (Split-Path $marker) -Force | Out-Null
         Set-Content -Path $marker -Value "Audit Process Creation was '$before' before Install-AutoStart.ps1 turned it on."
     }
     # The trigger must match the path exactly as Windows logs it; use a logged start if there is one.
@@ -172,7 +185,9 @@ try {
   </Actions>
 </Task>
 "@
-    Register-ScheduledTask -TaskName $TaskName -Xml $xml -Force | Out-Null
+    $existing = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    Register-ScheduledTask -TaskName $TaskName -Xml $xml -Force | Out-Null   # replaces an earlier version's task
+    if ($existing) { Write-Host "Replaced the existing task from the earlier version." }
     Unblock-File -Path $overlay -ErrorAction SilentlyContinue
     Write-Host "`nDone. The overlay will start with the League client and close when it closes."
     Write-Host "If you move this folder, run Install-AutoStart again. To undo: Uninstall-AutoStart."
