@@ -1,6 +1,6 @@
 # Mayhem overlay (Windows)
 
-While a game is running, the overlay watches for the augment pick screen. When offers appear (3 or 4), a small panel at the top of the screen shows each one's Blitz tier and op.gg rank, the same as the site, with the best pick starred. It updates after a reroll and hides once you've picked. No key press needed; **F8** forces a scan if it missed one.
+While a game is running, the overlay watches for the augment pick screen. When offers appear (3 or 4), each card gets a glowing frame in its tier colour, a tier badge on its top edge (best pick starred) and its op.gg rank near the bottom, the same data as the site. It updates after a reroll and hides once you've picked. No key press needed; **F8** forces a scan if it missed one.
 
 ## Set up
 1. Download the zip from the link at the bottom of the site: https://chenbisan.github.io/mayhem/overlay/MayhemOverlay.zip
@@ -28,7 +28,7 @@ powershell -STA -ExecutionPolicy Bypass -File .\MayhemOverlay.ps1 -Calibrate
 ```
 
 ```powershell
-# Outside a game: test against a full-screen screenshot
+# Outside a game: test against a full-screen screenshot (PNG); also saves shot-overlay.png with the frames drawn on
 powershell -STA -ExecutionPolicy Bypass -File .\MayhemOverlay.ps1 -Image .\shot.png -Champion jinx
 ```
 
@@ -39,6 +39,6 @@ You can change these settings at the top of the script:
 | `$HotkeyName` | The scan key |
 | `$Region` | The capture area, as fractions of the screen |
 | `$MinScore` | How strictly text must match an augment name |
-| `$ShowSeconds` | How long the panel stays up |
+| `$ShowSeconds` | How long status messages (e.g. "Not in a game") stay up |
 
 If OCR fails, add **English** under Settings > Time & language > Language & region.

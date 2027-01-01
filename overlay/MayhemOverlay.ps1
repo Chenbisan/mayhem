@@ -66,6 +66,9 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing -TypeDefinition @'
 using System;
 using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Drawing.Text;
 using System.Net;
 using System.Net.Security;
 using System.Runtime.InteropServices;
@@ -142,6 +145,121 @@ public class OverlayForm : Form {
         base.WndProc(ref m);
     }
 }
+
+// Draws the style-A card frames: a glowing tier-coloured frame per card, a tier
+// badge on the top edge and the op.gg rank near the bottom. Geometry is in
+// fractions of screen height, measured from the offer screen (cards scale with it).
+public static class CardArt {
+    static Color TierColor(int t) {
+        switch (t) {
+            case 1: return Color.FromArgb(226, 184, 74);
+            case 2: return Color.FromArgb(76, 195, 138);
+            case 3: return Color.FromArgb(79, 156, 245);
+            case 4: return Color.FromArgb(139, 147, 161);
+            case 5: return Color.FromArgb(229, 83, 75);
+            default: return Color.FromArgb(105, 110, 120);
+        }
+    }
+    static GraphicsPath Round(RectangleF r, float rad) {
+        GraphicsPath p = new GraphicsPath();
+        float d = rad * 2;
+        p.AddArc(r.X, r.Y, d, d, 180, 90);
+        p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        p.CloseFigure();
+        return p;
+    }
+    // cx: card centres in the bitmap's pixels; H: screen height the game renders at.
+    public static void Draw(Graphics g, float H, float[] cx, int[] tier, string[] badge, string[] sub, bool[] best) {
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+        float hw = 0.148f * H, top = 0.1805f * H, bot = 0.665f * H, pad = 0.0095f * H, rad = 0.02f * H;
+        StringFormat sf = new StringFormat();
+        sf.Alignment = StringAlignment.Center; sf.LineAlignment = StringAlignment.Center;
+        using (Font fb = new Font("Segoe UI", 0.0205f * H, FontStyle.Bold, GraphicsUnit.Pixel))
+        using (Font fs = new Font("Segoe UI", 0.0155f * H, FontStyle.Bold, GraphicsUnit.Pixel)) {
+            for (int i = 0; i < cx.Length; i++) {
+                Color c = TierColor(tier[i]);
+                RectangleF r = new RectangleF(cx[i] - hw - pad, top - pad, 2 * (hw + pad), bot - top + 2 * pad);
+                float w = (best[i] ? 0.0072f : 0.0045f) * H;
+                int layers = best[i] ? 10 : 6;
+                using (GraphicsPath path = Round(r, rad)) {
+                    for (int k = layers; k >= 1; k--) {   // soft glow: wide faint strokes under the frame
+                        int a = (int)((best[i] ? 60.0 : 42.0) * (layers - k + 1) / layers);
+                        using (Pen p = new Pen(Color.FromArgb(a, c), w + k * 0.0028f * H)) { p.LineJoin = LineJoin.Round; g.DrawPath(p, path); }
+                    }
+                    using (Pen p = new Pen(c, w)) g.DrawPath(p, path);
+                }
+                SizeF ts = g.MeasureString(badge[i], fb);
+                float bh = ts.Height + 0.002f * H, bw = ts.Width + 0.016f * H;
+                RectangleF br = new RectangleF(cx[i] - bw / 2, r.Top - bh / 2, bw, bh);
+                using (GraphicsPath bp = Round(br, bh / 2))
+                using (SolidBrush b = new SolidBrush(c)) g.FillPath(b, bp);
+                using (SolidBrush b = new SolidBrush(tier[i] == 1 ? Color.FromArgb(26, 18, 0) : Color.White))
+                    g.DrawString(badge[i], fb, b, br, sf);
+                RectangleF sr = new RectangleF(cx[i] - hw, 0.598f * H, 2 * hw, 0.03f * H);
+                using (SolidBrush b = new SolidBrush(Color.FromArgb(200, 0, 0, 0)))
+                    g.DrawString(sub[i], fs, b, new RectangleF(sr.X + 1, sr.Y + 1, sr.Width, sr.Height), sf);
+                using (SolidBrush b = new SolidBrush(Color.FromArgb(210, 214, 222))) g.DrawString(sub[i], fs, b, sr, sf);
+            }
+        }
+    }
+}
+
+// Full-screen, per-pixel-alpha, click-through window that shows a bitmap.
+public class CardOverlay : Form {
+    [StructLayout(LayoutKind.Sequential)] struct PT { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)] struct SZ { public int W, H; }
+    [StructLayout(LayoutKind.Sequential, Pack = 1)] struct BLEND { public byte Op, Flags, Alpha, Format; }
+    [DllImport("user32.dll")] static extern bool UpdateLayeredWindow(IntPtr h, IntPtr dst, ref PT pDst, ref SZ size, IntPtr src, ref PT pSrc, int key, ref BLEND b, int flags);
+    [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr h);
+    [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h, IntPtr dc);
+    [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
+    [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
+    [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc, IntPtr o);
+    [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr o);
+
+    public CardOverlay() {
+        FormBorderStyle = FormBorderStyle.None;
+        ShowInTaskbar = false;
+        TopMost = true;
+        StartPosition = FormStartPosition.Manual;
+    }
+    protected override bool ShowWithoutActivation { get { return true; } }
+    protected override CreateParams CreateParams {
+        get {
+            CreateParams cp = base.CreateParams;
+            cp.ExStyle |= 0x00080000 | 0x08000000 | 0x00000080 | 0x00000020 | 0x00000008; // LAYERED | NOACTIVATE | TOOLWINDOW | TRANSPARENT | TOPMOST
+            return cp;
+        }
+    }
+    public void ShowCards(Rectangle screen, float[] cx, int[] tier, string[] badge, string[] sub, bool[] best) {
+        using (Bitmap bmp = new Bitmap(screen.Width, screen.Height, PixelFormat.Format32bppArgb)) {
+            using (Graphics g = Graphics.FromImage(bmp)) {
+                g.Clear(Color.Transparent);
+                float[] local = new float[cx.Length];
+                for (int i = 0; i < cx.Length; i++) local[i] = cx[i] - screen.X;
+                CardArt.Draw(g, screen.Height, local, tier, badge, sub, best);
+            }
+            Bounds = screen;
+            IntPtr sdc = GetDC(IntPtr.Zero), mdc = CreateCompatibleDC(sdc);
+            IntPtr hb = bmp.GetHbitmap(Color.FromArgb(0)), old = SelectObject(mdc, hb);
+            try {
+                PT dst; dst.X = screen.X; dst.Y = screen.Y;
+                PT src; src.X = 0; src.Y = 0;
+                SZ size; size.W = bmp.Width; size.H = bmp.Height;
+                BLEND bl; bl.Op = 0; bl.Flags = 0; bl.Alpha = 255; bl.Format = 1; // AC_SRC_ALPHA
+                UpdateLayeredWindow(Handle, sdc, ref dst, ref size, mdc, ref src, 0, ref bl, 2); // ULW_ALPHA
+            } finally {
+                SelectObject(mdc, old); DeleteObject(hb); DeleteDC(mdc); ReleaseDC(IntPtr.Zero, sdc);
+            }
+        }
+        if (!Visible) Show();
+        TopMost = true;
+    }
+}
+
 '@
 
 [MayhemNative]::SetProcessDPIAware() | Out-Null   # capture real pixels on scaled displays
@@ -233,6 +351,7 @@ function Get-Capture {
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     $g.CopyFromScreen($r.X, $r.Y, 0, 0, $bmp.Size)
     $g.Dispose()
+    $script:CapLeft = $r.X
     $bmp
 }
 
@@ -244,6 +363,7 @@ function Get-CaptureFromFile([string]$path) {
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     $g.DrawImage($full, (New-Object System.Drawing.Rectangle 0, 0, $r.Width, $r.Height), $r, [System.Drawing.GraphicsUnit]::Pixel)
     $g.Dispose(); $full.Dispose()
+    $script:CapLeft = $r.X
     $bmp
 }
 
@@ -347,12 +467,30 @@ function Get-Verdict($offers, $champ) {
             RRank  = if ($r) { [int]$r.rrank } else { $null }
             Rank   = [int]$o.Aug.rank
             Best   = $false
+            CX     = [float]($script:CapLeft + $o.X)   # card centre on screen (titles are centred)
         }
     }
     $rows = @($rows)
     $best = $rows | Where-Object { $_.Tier } | Sort-Object Tier, Rank | Select-Object -First 1
     if ($best) { $best.Best = $true }
     $rows
+}
+
+# Arrays for CardArt / CardOverlay from verdict rows.
+$TierWord = @{ 1 = 'BEST'; 2 = 'STRONG'; 3 = 'OKAY'; 4 = 'WEAK'; 5 = 'AVOID' }
+function Get-CardArgs($rows) {
+    $rows = @($rows)
+    $star = [string][char]0x2605
+    @{
+        CX    = [float[]]@($rows | ForEach-Object { $_.CX })
+        Tier  = [int[]]@($rows | ForEach-Object { if ($_.Tier) { $_.Tier } else { 0 } })
+        Badge = [string[]]@($rows | ForEach-Object {
+                    if (-not $_.Tier) { 'NOT RATED' }
+                    elseif ($_.Best) { "$star T$($_.Tier) $($TierWord[$_.Tier])" }
+                    else { "T$($_.Tier) $($TierWord[$_.Tier])" } })
+        Sub   = [string[]]@($rows | ForEach-Object { if ($_.Tier) { "op.gg #$($_.RRank) $($_.Rarity)" } else { 'no tier data' } })
+        Best  = [bool[]]@($rows | ForEach-Object { [bool]$_.Best })
+    }
 }
 
 # ------------------------------------------------------------------ test modes
@@ -376,6 +514,18 @@ if ($Calibrate -or $Image) {
             $t = if ($r.Tier) { "T$($r.Tier)  op.gg #$($r.RRank)" } else { 'unrated' }
             Write-Host ("  {0}{1,-28} {2}  ({3})" -f ($(if ($r.Best) { '* ' } else { '  ' })), $r.Name, $t, $r.Rarity)
         }
+        if ($Image -and $rows.Count) {
+            # Preview: the frames drawn onto your screenshot, saved next to it.
+            $full = New-Object System.Drawing.Bitmap ((Resolve-Path $Image).Path)
+            $g = [System.Drawing.Graphics]::FromImage($full)
+            $a = Get-CardArgs $rows
+            [CardArt]::Draw($g, [float]$full.Height, $a.CX, $a.Tier, $a.Badge, $a.Sub, $a.Best)
+            $g.Dispose()
+            $prev = [IO.Path]::ChangeExtension((Resolve-Path $Image).Path, $null).TrimEnd('.') + '-overlay.png'
+            $full.Save($prev, [System.Drawing.Imaging.ImageFormat]::Png); $full.Dispose()
+            Write-Host "`nSaved preview to $prev"
+            Start-Process $prev
+        }
     } else {
         Write-Host "`nNo champion: not in a game and no -Champion given, so no matching was done."
     }
@@ -397,6 +547,13 @@ $FontB = New-Object System.Drawing.Font 'Segoe UI', 11, ([System.Drawing.FontSty
 $FontS = New-Object System.Drawing.Font 'Segoe UI', 9
 $Star  = [string][char]0x2605
 $Dot   = [string][char]0x00B7   # kept out of the source: PowerShell 5.1 misreads non-ASCII in BOM-less files
+
+$cards = New-Object CardOverlay
+function Show-Cards($rows) {
+    $a = Get-CardArgs $rows
+    $cards.ShowCards([System.Windows.Forms.Screen]::PrimaryScreen.Bounds, $a.CX, $a.Tier, $a.Badge, $a.Sub, $a.Best)
+}
+function Hide-All { $cards.Hide(); $form.Hide() }
 
 $vk = [uint32][System.Windows.Forms.Keys]$HotkeyName
 $form = New-Object OverlayForm $vk
@@ -477,10 +634,12 @@ function Invoke-Scan {
         if (-not $r.Rows.Count) {
             Show-Panel $r.Title @() "Couldn't read the offers. Open the augment screen, then press $HotkeyName."
         } else {
-            $note = if ($r.Rows.Count -lt 3) { "Missing an offer? Press $HotkeyName again to rescan." } else { $null }
-            Show-Panel $r.Title $r.Rows $note
+            Show-Cards $r.Rows
+            if ($r.Rows.Count -lt 3) { Show-Panel $r.Title @() "Missing an offer? Press $HotkeyName again to rescan." }
+            # Let the automatic loop clear the frames once you've picked.
+            $script:Shown = ($r.Rows | ForEach-Object { $_.Name }) -join '|'
+            $script:Until = (Get-Date).AddSeconds($WindowSec); $script:Misses = 0
         }
-        $script:Shown = ($r.Rows | ForEach-Object { $_.Name }) -join '|'
     } catch {
         Show-Panel 'Mayhem overlay' @() "Error: $($_.Exception.Message)"
     }
@@ -501,7 +660,7 @@ function Invoke-AutoScan {
             $g = Get-GameState $script:Slug
             if (-not $g) {
                 $scanTimer.Interval = $IdleMs
-                if ($script:Shown) { $form.Hide(); $script:Shown = '' }
+                if ($script:Shown) { Hide-All; $script:Shown = '' }
                 $script:Slug = $null; $script:Level = 0; $script:Until = [datetime]::MinValue
                 return
             }
@@ -524,7 +683,7 @@ function Invoke-AutoScan {
             $script:Until = $now.AddSeconds($WindowSec)   # offer still open (you can pick later)
             $key = ($r.Rows | ForEach-Object { $_.Name }) -join '|'
             if ($key -ne $script:Shown) {
-                Show-Panel $r.Title $r.Rows $null $false
+                Show-Cards $r.Rows
                 $script:Shown = $key
             }
         } elseif ($script:Shown) {
@@ -532,7 +691,7 @@ function Invoke-AutoScan {
             # then stop reading the screen until the next augment level.
             $script:Misses++
             if ($script:Misses -ge 2) {
-                $form.Hide(); $script:Shown = ''; $script:Misses = 0
+                Hide-All; $script:Shown = ''; $script:Misses = 0
                 if (-not $Champion) { $script:Until = $now }
             }
         }
@@ -568,5 +727,5 @@ if ($form.HotkeyOk) {
 try {
     [System.Windows.Forms.Application]::Run()
 } finally {
-    $tray.Visible = $false; $tray.Dispose(); $form.Dispose()
+    $tray.Visible = $false; $tray.Dispose(); $cards.Dispose(); $form.Dispose()
 }
