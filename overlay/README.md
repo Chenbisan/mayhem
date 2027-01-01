@@ -1,6 +1,6 @@
 # Mayhem overlay (Windows)
 
-While a game is running, the overlay watches for the augment pick screen. When offers appear (3 or 4), each card gets a glowing frame in its tier colour, a tier badge on its top edge (best pick starred) and its op.gg rank near the bottom. A strip at the top centre shows the champion's core build and best boots with item icons. It's all the same data as the site. It updates after a reroll and hides once you've picked. No key press needed; **F8** forces a scan if it missed one.
+While a game is running, the overlay watches for the augment pick screen. When offers appear (3 or 4), each card gets a glowing frame in its tier colour, a tier badge on its top edge (best pick starred) and its op.gg rank near the bottom. For the whole game, a slim bar at the top centre shows your champion's 8 most built finished items and 3 boot options, each with its Blitz tier (op.gg has no buy percentages for Mayhem). It's all the same data as the site. It updates after a reroll and hides once you've picked. No key press needed; **F8** forces a scan if it missed one.
 
 ## Set up
 1. Download the zip from the link at the bottom of the site: https://chenbisan.github.io/mayhem/overlay/MayhemOverlay.zip

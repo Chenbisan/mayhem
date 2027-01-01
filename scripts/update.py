@@ -228,6 +228,8 @@ def parse_opgg_items(src):
     out = {
         "core": item_rows(core),
         "boots": single_item_rows(first("boots")) if first("boots") else [],
+        # op.gg's "items" table: every item, most built first (components included)
+        "items": single_item_rows(first("items")) if first("items") else [],
     }
     if not out["core"]:
         raise ValueError("op.gg items page: empty core builds")
@@ -350,6 +352,18 @@ class PoolFilter:
         return not ids or bool(ids & self.pool)
 
 
+FINISHED = None  # Data Dragon ids of finished, non-boot items; set in main()
+
+
+def finished_items(f, version):
+    data = f.json(f"{DDRAGON}/cdn/{version}/data/en_US/item.json")["data"]
+    return {
+        int(k) for k, v in data.items()
+        if k.isdigit() and not v.get("into") and "Boots" not in v.get("tags", [])
+        and v.get("gold", {}).get("total", 0) >= 2000
+    }
+
+
 def build_champion(f, champ, aug_db, cd_augs, pool):
     slug = champ["id"].lower()
     try:
@@ -357,7 +371,7 @@ def build_champion(f, champ, aug_db, cd_augs, pool):
     except ValueError as e:  # no build data yet (small sample early in a patch)
         prev = load_json(CHAMP_DIR / f"{slug}.json", {})
         print(f"    op.gg build: {e}; keeping previous build", file=sys.stderr)
-        items = {"core": prev.get("core", []), "boots": prev.get("boots", [])}
+        items = {"core": prev.get("core", []), "boots": prev.get("boots", []), "items": prev.get("items", [])}
     augs = parse_opgg_augments(f.get(OPGG.format(slug=slug, page="augments")))
 
     bchamp = None
@@ -398,7 +412,8 @@ def build_champion(f, champ, aug_db, cd_augs, pool):
     def tier_of(iid):
         return (item_tier.get(str(iid)) or {}).get("tier")
 
-    for it in items["boots"]:
+    top_items = [it for it in items["items"] if FINISHED is None or it["id"] in FINISHED][:8]
+    for it in items["boots"] + top_items:
         it["tier"] = tier_of(it["id"])
 
     return {
@@ -409,6 +424,8 @@ def build_champion(f, champ, aug_db, cd_augs, pool):
         "patch": (bchamp or {}).get("patch"),
         "boots": items["boots"][:3],
         "core": items["core"][:1],
+        # most built finished items (no components, boots or consumables)
+        "items": top_items,
         "augments": aug_out,
         "updated": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d"),
     }
@@ -427,6 +444,11 @@ def main():
     version = f.json(f"{DDRAGON}/api/versions.json")[0]
     champs = f.json(f"{DDRAGON}/cdn/{version}/data/en_US/champion.json")["data"]
     champs = sorted(champs.values(), key=lambda c: c["name"])
+    global FINISHED
+    try:
+        FINISHED = finished_items(f, version)
+    except Exception as e:  # noqa: BLE001 - fall back to op.gg's unfiltered list
+        print(f"item list unavailable, not filtering components: {e}", file=sys.stderr)
 
     targets = [c for c in champs if c["id"].lower() not in exclude]
     if args.only:

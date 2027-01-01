@@ -48,6 +48,7 @@ $DataUrl     = 'https://chenbisan.github.io/mayhem/data'
 # Just the strip holding the card titles (cards centre on screen; width leaves room for 4 offers).
 # Reading only the titles keeps OCR fast and keeps description text from matching augment names.
 $Region      = @{ X = 0.10; Y = 0.355; W = 0.80; H = 0.075 }
+$ShowCorner  = $true       # item bar (most built items + boots) at the top centre for the whole game
 $ShowSeconds = 20          # a manual (hotkey) result hides itself after this long
 $AugmentLevels = @(3, 7, 11, 15, 21)  # levels that bring an augment offer (21 only on some map themes)
 $WindowSec   = 120         # after such a level: keep looking this long for the offer screen
@@ -150,7 +151,7 @@ public class OverlayForm : Form {
 // badge on the top edge and the op.gg rank near the bottom. Geometry is in
 // fractions of screen height, measured from the offer screen (cards scale with it).
 public static class CardArt {
-    static Color TierColor(int t) {
+    public static Color TierColor(int t) {
         switch (t) {
             case 1: return Color.FromArgb(226, 184, 74);
             case 2: return Color.FromArgb(76, 195, 138);
@@ -160,7 +161,7 @@ public static class CardArt {
             default: return Color.FromArgb(105, 110, 120);
         }
     }
-    static GraphicsPath Round(RectangleF r, float rad) {
+    public static GraphicsPath Round(RectangleF r, float rad) {
         GraphicsPath p = new GraphicsPath();
         float d = rad * 2;
         p.AddArc(r.X, r.Y, d, d, 180, 90);
@@ -207,74 +208,59 @@ public static class CardArt {
     }
 }
 
-// Build strip at the top centre: core build (items with arrows) and best boots,
-// each icon with its name under it. W/H: the surface's size in pixels.
-public static class BuildArt {
-    public static void Draw(Graphics g, float W, float H, Image[] core, string[] coreNames, Image boot, string bootName) {
-        int n = core == null ? 0 : core.Length;
-        if (n == 0 && boot == null) return;
+// Item bar (top centre, whole game): one row of the most built items, a divider,
+// then the boot options; each icon has a tier-coloured border and tier number. H: screen height.
+public static class CornerArt {
+    static float Pad(float H) { return 0.007f * H; }
+    static float Icon(float H) { return 0.034f * H; }
+    static float Gap(float H) { return 0.005f * H; }
+    static float Div(float H) { return 0.016f * H; }
+    public static SizeF Measure(float H, int nItems, int nBoots) {
+        int n = nItems + nBoots;
+        float w = 2 * Pad(H) + n * Icon(H) + Math.Max(0, n - 1) * Gap(H) + (nItems > 0 && nBoots > 0 ? Div(H) : 0);
+        return new SizeF(w, 2 * Pad(H) + Icon(H));
+    }
+    // Where the bar goes on a W x H screen: centred, just below the top edge.
+    public static PointF Place(float W, float H, int nItems, int nBoots) {
+        return new PointF((W - Measure(H, nItems, nBoots).Width) / 2, 0.008f * H);
+    }
+    public static void Draw(Graphics g, float x, float y, float H, Image[] items, int[] itemTiers, Image[] boots, int[] bootTiers) {
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
         g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-        float s = 0.05f * H, slot = 0.115f * H, arrow = 0.022f * H, sep = (boot != null && n > 0) ? 0.03f * H : 0, margin = 0.015f * H;
-        float width = n * slot + Math.Max(0, n - 1) * arrow + sep + (boot != null ? slot : 0) + 2 * margin;
-        float x0 = (W - width) / 2, top = 0.028f * H, bot = 0.138f * H;
-        Color gold = Color.FromArgb(226, 184, 74);
-        using (GraphicsPath p = Rounded(new RectangleF(x0, top, width, bot - top), 0.014f * H)) {
-            using (SolidBrush b = new SolidBrush(Color.FromArgb(215, 14, 17, 23))) g.FillPath(b, p);
-            using (Pen pen = new Pen(Color.FromArgb(150, gold), Math.Max(1.5f, 0.0018f * H))) g.DrawPath(pen, p);
+        int ni = items == null ? 0 : items.Length, nb = boots == null ? 0 : boots.Length;
+        if (ni + nb == 0) return;
+        SizeF size = Measure(H, ni, nb);
+        using (GraphicsPath p = CardArt.Round(new RectangleF(x, y, size.Width, size.Height), 0.009f * H)) {
+            using (SolidBrush b = new SolidBrush(Color.FromArgb(200, 14, 17, 23))) g.FillPath(b, p);
+            using (Pen pen = new Pen(Color.FromArgb(110, 226, 184, 74), Math.Max(1f, 0.0014f * H))) g.DrawPath(pen, p);
         }
-        StringFormat sf = new StringFormat();
-        sf.Alignment = StringAlignment.Center; sf.LineAlignment = StringAlignment.Near;
-        sf.Trimming = StringTrimming.EllipsisCharacter; sf.FormatFlags = StringFormatFlags.NoWrap;
-        using (Font fl = new Font("Segoe UI", 0.0135f * H, FontStyle.Bold, GraphicsUnit.Pixel))
-        using (Font fn = new Font("Segoe UI", 0.0122f * H, FontStyle.Bold, GraphicsUnit.Pixel))
-        using (Font fa = new Font("Segoe UI", 0.03f * H, FontStyle.Bold, GraphicsUnit.Pixel))
-        using (SolidBrush goldB = new SolidBrush(gold))
-        using (SolidBrush nameB = new SolidBrush(Color.FromArgb(205, 210, 220)))
-        using (SolidBrush arrowB = new SolidBrush(Color.FromArgb(150, 155, 165))) {
-            float x = x0 + margin, iconY = top + 0.03f * H;
-            float firstCx = 0, lastCx = 0;
-            for (int i = 0; i < n; i++) {
-                float cx = x + slot / 2;
-                if (i == 0) firstCx = cx;
-                lastCx = cx;
-                Item(g, core[i], coreNames[i], cx, iconY, s, slot, H, fn, nameB, sf);
-                x += slot;
-                if (i < n - 1) {
-                    g.DrawString("\u203A", fa, arrowB, new RectangleF(x, top + 0.04f * H, arrow, 0.045f * H), sf);
-                    x += arrow;
-                }
-            }
-            if (n > 0) g.DrawString("CORE BUILD", fl, goldB, new RectangleF((firstCx + lastCx) / 2 - slot, top + 0.006f * H, 2 * slot, 0.022f * H), sf);
-            if (boot != null) {
-                if (n > 0) {
-                    using (Pen pen = new Pen(Color.FromArgb(80, 85, 95), Math.Max(1f, 0.0018f * H)))
-                        g.DrawLine(pen, x + sep / 2, top + 0.012f * H, x + sep / 2, bot - 0.012f * H);
-                    x += sep;
-                }
-                float bcx = x + slot / 2;
-                Item(g, boot, bootName, bcx, iconY, s, slot, H, fn, nameB, sf);
-                g.DrawString("BOOTS", fl, goldB, new RectangleF(bcx - slot / 2, top + 0.006f * H, slot, 0.022f * H), sf);
-            }
+        float cx = x + Pad(H), iy = y + Pad(H);
+        for (int i = 0; i < ni; i++) { IconAt(g, cx, iy, H, items[i], itemTiers != null && i < itemTiers.Length ? itemTiers[i] : 0); cx += Icon(H) + Gap(H); }
+        if (ni > 0 && nb > 0) {
+            float dx = cx - Gap(H) + Div(H) / 2 + Gap(H) / 2;
+            using (Pen pen = new Pen(Color.FromArgb(90, 95, 105), Math.Max(1f, 0.0016f * H)))
+                g.DrawLine(pen, dx, iy + 0.004f * H, dx, iy + Icon(H) - 0.004f * H);
+            cx += Div(H);
         }
+        for (int i = 0; i < nb; i++) { IconAt(g, cx, iy, H, boots[i], bootTiers != null && i < bootTiers.Length ? bootTiers[i] : 0); cx += Icon(H) + Gap(H); }
     }
-    static void Item(Graphics g, Image icon, string name, float cx, float y, float s, float slot, float H, Font f, Brush b, StringFormat sf) {
-        RectangleF r = new RectangleF(cx - s / 2, y, s, s);
+    static void IconAt(Graphics g, float x, float y, float H, Image icon, int t) {
+        float s = Icon(H), chip = 0.0145f * H;
+        RectangleF r = new RectangleF(x, y, s, s);
         if (icon != null) g.DrawImage(icon, r);
         else using (SolidBrush gb = new SolidBrush(Color.FromArgb(60, 64, 72))) g.FillRectangle(gb, r);
-        using (Pen pen = new Pen(Color.FromArgb(90, 80, 50), 2)) g.DrawRectangle(pen, r.X - 1, r.Y - 1, r.Width + 1, r.Height + 1);
-        g.DrawString(name ?? "", f, b, new RectangleF(cx - slot / 2, y + s + 0.003f * H, slot, 0.02f * H), sf);
-    }
-    static GraphicsPath Rounded(RectangleF r, float rad) {
-        GraphicsPath p = new GraphicsPath();
-        float d = rad * 2;
-        p.AddArc(r.X, r.Y, d, d, 180, 90);
-        p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
-        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
-        p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
-        p.CloseFigure();
-        return p;
+        Color c = t > 0 ? CardArt.TierColor(t) : Color.FromArgb(70, 75, 85);
+        using (Pen pen = new Pen(c, Math.Max(1.5f, 0.0017f * H))) g.DrawRectangle(pen, r.X, r.Y, r.Width, r.Height);
+        if (t <= 0) return;
+        StringFormat sf = new StringFormat();
+        sf.Alignment = StringAlignment.Center; sf.LineAlignment = StringAlignment.Center;
+        RectangleF cr = new RectangleF(r.Right - chip + 0.002f * H, r.Bottom - chip + 0.002f * H, chip, chip);
+        using (GraphicsPath cp = CardArt.Round(cr, chip * 0.3f))
+        using (SolidBrush cb = new SolidBrush(c)) g.FillPath(cb, cp);
+        using (Font fc = new Font("Segoe UI", 0.0108f * H, FontStyle.Bold, GraphicsUnit.Pixel))
+        using (SolidBrush tb = new SolidBrush(t == 1 ? Color.FromArgb(26, 18, 0) : Color.White))
+            g.DrawString(t.ToString(), fc, tb, cr, sf);
     }
 }
 
@@ -305,28 +291,42 @@ public class CardOverlay : Form {
             return cp;
         }
     }
-    public void ShowCards(Rectangle screen, float[] cx, int[] tier, string[] badge, string[] sub, bool[] best,
-                          Image[] core, string[] coreNames, Image boot, string bootName) {
+    public void ShowCards(Rectangle screen, float[] cx, int[] tier, string[] badge, string[] sub, bool[] best) {
         using (Bitmap bmp = new Bitmap(screen.Width, screen.Height, PixelFormat.Format32bppArgb)) {
             using (Graphics g = Graphics.FromImage(bmp)) {
                 g.Clear(Color.Transparent);
                 float[] local = new float[cx.Length];
                 for (int i = 0; i < cx.Length; i++) local[i] = cx[i] - screen.X;
                 CardArt.Draw(g, screen.Height, local, tier, badge, sub, best);
-                BuildArt.Draw(g, screen.Width, screen.Height, core, coreNames, boot, bootName);
             }
-            Bounds = screen;
-            IntPtr sdc = GetDC(IntPtr.Zero), mdc = CreateCompatibleDC(sdc);
-            IntPtr hb = bmp.GetHbitmap(Color.FromArgb(0)), old = SelectObject(mdc, hb);
-            try {
-                PT dst; dst.X = screen.X; dst.Y = screen.Y;
-                PT src; src.X = 0; src.Y = 0;
-                SZ size; size.W = bmp.Width; size.H = bmp.Height;
-                BLEND bl; bl.Op = 0; bl.Flags = 0; bl.Alpha = 255; bl.Format = 1; // AC_SRC_ALPHA
-                UpdateLayeredWindow(Handle, sdc, ref dst, ref size, mdc, ref src, 0, ref bl, 2); // ULW_ALPHA
-            } finally {
-                SelectObject(mdc, old); DeleteObject(hb); DeleteDC(mdc); ReleaseDC(IntPtr.Zero, sdc);
+            ShowBitmap(bmp, screen.Location);
+        }
+    }
+    public void ShowCorner(Rectangle screen, Image[] items, int[] itemTiers, Image[] boots, int[] bootTiers) {
+        int ni = items == null ? 0 : items.Length, nb = boots == null ? 0 : boots.Length;
+        float H = screen.Height;
+        SizeF sz = CornerArt.Measure(H, ni, nb);
+        PointF at = CornerArt.Place(screen.Width, H, ni, nb);
+        using (Bitmap bmp = new Bitmap((int)Math.Ceiling(sz.Width) + 2, (int)Math.Ceiling(sz.Height) + 2, PixelFormat.Format32bppArgb)) {
+            using (Graphics g = Graphics.FromImage(bmp)) {
+                g.Clear(Color.Transparent);
+                CornerArt.Draw(g, 1, 1, H, items, itemTiers, boots, bootTiers);
             }
+            ShowBitmap(bmp, new Point(screen.X + (int)at.X - 1, screen.Y + (int)at.Y - 1));
+        }
+    }
+    void ShowBitmap(Bitmap bmp, Point loc) {
+        Bounds = new Rectangle(loc, bmp.Size);
+        IntPtr sdc = GetDC(IntPtr.Zero), mdc = CreateCompatibleDC(sdc);
+        IntPtr hb = bmp.GetHbitmap(Color.FromArgb(0)), old = SelectObject(mdc, hb);
+        try {
+            PT dst; dst.X = loc.X; dst.Y = loc.Y;
+            PT src; src.X = 0; src.Y = 0;
+            SZ size; size.W = bmp.Width; size.H = bmp.Height;
+            BLEND bl; bl.Op = 0; bl.Flags = 0; bl.Alpha = 255; bl.Format = 1; // AC_SRC_ALPHA
+            UpdateLayeredWindow(Handle, sdc, ref dst, ref size, mdc, ref src, 0, ref bl, 2); // ULW_ALPHA
+        } finally {
+            SelectObject(mdc, old); DeleteObject(hb); DeleteDC(mdc); ReleaseDC(IntPtr.Zero, sdc);
         }
         if (!Visible) Show();
         TopMost = true;
@@ -568,15 +568,18 @@ function Get-ItemIcon($id) {
     $script:Icons[$key]
 }
 
-# Core build + best boots for the build strip (same as the champion page).
-function Get-BuildArgs($champ) {
-    $core = @(); if ($champ.core -and @($champ.core).Count) { $core = @(@($champ.core)[0]) }
-    $boot = if ($champ.boots -and @($champ.boots).Count) { @($champ.boots)[0] } else { $null }
+# Item bar: 8 most built finished items + 3 boot options, each with its Blitz tier.
+function Get-CornerArgs($champ) {
+    $items = @(); if ($champ.items -and @($champ.items).Count) { $items = @($champ.items) }
+    elseif ($champ.core -and @($champ.core).Count) { $items = @(@($champ.core)[0]) }   # older data
+    $boots = @(); if ($champ.boots) { $boots = @($champ.boots) }
+    $dot = [string][char]0x00B7
     @{
-        Core      = [System.Drawing.Image[]]@($core | ForEach-Object { Get-ItemIcon $_.id })
-        CoreNames = [string[]]@($core | ForEach-Object { $_.name })
-        Boot      = if ($boot) { Get-ItemIcon $boot.id } else { $null }
-        BootName  = if ($boot) { [string]$boot.name } else { '' }
+        Title     = if ($champ.tier) { "$($champ.name)  $dot  Mayhem T$($champ.tier)" } else { [string]$champ.name }
+        Items     = [System.Drawing.Image[]]@($items | ForEach-Object { Get-ItemIcon $_.id })
+        ItemTiers = [int[]]@($items | ForEach-Object { if ($_.tier) { $_.tier } else { 0 } })
+        Boots     = [System.Drawing.Image[]]@($boots | ForEach-Object { Get-ItemIcon $_.id })
+        BootTiers = [int[]]@($boots | ForEach-Object { if ($_.tier) { $_.tier } else { 0 } })
     }
 }
 
@@ -624,8 +627,11 @@ if ($Calibrate -or $Image) {
             $g = [System.Drawing.Graphics]::FromImage($full)
             $a = Get-CardArgs $rows
             [CardArt]::Draw($g, [float]$full.Height, $a.CX, $a.Tier, $a.Badge, $a.Sub, $a.Best)
-            $b = Get-BuildArgs $champ
-            [BuildArt]::Draw($g, [float]$full.Width, [float]$full.Height, $b.Core, $b.CoreNames, $b.Boot, $b.BootName)
+            if ($ShowCorner) {
+                $c = Get-CornerArgs $champ
+                $at = [CornerArt]::Place([float]$full.Width, [float]$full.Height, $c.Items.Count, $c.Boots.Count)
+                [CornerArt]::Draw($g, $at.X, $at.Y, [float]$full.Height, $c.Items, $c.ItemTiers, $c.Boots, $c.BootTiers)
+            }
             $g.Dispose()
             $prev = [IO.Path]::ChangeExtension((Resolve-Path $Image).Path, $null).TrimEnd('.') + '-overlay.png'
             $full.Save($prev, [System.Drawing.Imaging.ImageFormat]::Png); $full.Dispose()
@@ -655,12 +661,19 @@ $Star  = [string][char]0x2605
 $Dot   = [string][char]0x00B7   # kept out of the source: PowerShell 5.1 misreads non-ASCII in BOM-less files
 
 $cards = New-Object CardOverlay
-function Show-Cards($rows, $champ) {
+function Show-Cards($rows) {
     $a = Get-CardArgs $rows
-    $b = Get-BuildArgs $champ
-    $cards.ShowCards([System.Windows.Forms.Screen]::PrimaryScreen.Bounds, $a.CX, $a.Tier, $a.Badge, $a.Sub, $a.Best,
-        $b.Core, $b.CoreNames, $b.Boot, $b.BootName)
+    $cards.ShowCards([System.Windows.Forms.Screen]::PrimaryScreen.Bounds, $a.CX, $a.Tier, $a.Badge, $a.Sub, $a.Best)
 }
+$corner = New-Object CardOverlay
+$script:CornerFor = ''
+function Show-Corner([string]$slug) {
+    if (-not $ShowCorner -or $script:CornerFor -eq $slug) { return }
+    $c = Get-CornerArgs (Get-ChampionData $slug)
+    $corner.ShowCorner([System.Windows.Forms.Screen]::PrimaryScreen.Bounds, $c.Items, $c.ItemTiers, $c.Boots, $c.BootTiers)
+    $script:CornerFor = $slug
+}
+function Hide-Corner { $corner.Hide(); $script:CornerFor = '' }
 function Hide-All { $cards.Hide(); $form.Hide() }
 
 $vk = [uint32][System.Windows.Forms.Keys]$HotkeyName
@@ -742,7 +755,7 @@ function Invoke-Scan {
         if (-not $r.Rows.Count) {
             Show-Panel $r.Title @() "Couldn't read the offers. Open the augment screen, then press $HotkeyName."
         } else {
-            Show-Cards $r.Rows $r.Champ
+            Show-Cards $r.Rows
             if ($r.Rows.Count -lt 3) { Show-Panel $r.Title @() "Missing an offer? Press $HotkeyName again to rescan." }
             # Let the automatic loop clear the frames once you've picked.
             $script:Shown = ($r.Rows | ForEach-Object { $_.Name }) -join '|'
@@ -764,11 +777,13 @@ function Invoke-AutoScan {
         if ($Champion) {
             # Test mode without a game: always looking.
             $script:Slug = $Champion.ToLower(); $script:Until = $now.AddSeconds(5)
+            Show-Corner $script:Slug
         } else {
             $g = Get-GameState $script:Slug
             if (-not $g) {
                 $scanTimer.Interval = $IdleMs
                 if ($script:Shown) { Hide-All; $script:Shown = '' }
+                if ($script:CornerFor) { Hide-Corner }
                 $script:Slug = $null; $script:Level = 0; $script:Until = [datetime]::MinValue
                 return
             }
@@ -780,6 +795,7 @@ function Invoke-AutoScan {
                 $script:Until = $now.AddSeconds($WindowSec)
             }
             $script:Slug = $g.Slug; $script:Level = $g.Level
+            Show-Corner $script:Slug
         }
 
         if ($now -ge $script:Until -and -not $script:Shown) { $scanTimer.Interval = $LevelMs; return }
@@ -791,7 +807,7 @@ function Invoke-AutoScan {
             $script:Until = $now.AddSeconds($WindowSec)   # offer still open (you can pick later)
             $key = ($r.Rows | ForEach-Object { $_.Name }) -join '|'
             if ($key -ne $script:Shown) {
-                Show-Cards $r.Rows $r.Champ
+                Show-Cards $r.Rows
                 $script:Shown = $key
             }
         } elseif ($script:Shown) {
@@ -835,5 +851,5 @@ if ($form.HotkeyOk) {
 try {
     [System.Windows.Forms.Application]::Run()
 } finally {
-    $tray.Visible = $false; $tray.Dispose(); $cards.Dispose(); $form.Dispose()
+    $tray.Visible = $false; $tray.Dispose(); $cards.Dispose(); $corner.Dispose(); $form.Dispose()
 }
