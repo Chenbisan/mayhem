@@ -187,11 +187,8 @@ try {
     $query = "<QueryList><Query Id=`"0`" Path=`"Security`"><Select Path=`"Security`">" +
              "*[System[(EventID=4688)]] and *[EventData[Data[@Name='NewProcessName']='" +
              ($GamePath -replace "'", '&apos;') + "']]</Select></Query></QueryList>"
-    # Windows 11: conhost --headless starts PowerShell with no console flash.
-    $build = [Environment]::OSVersion.Version.Build
-    $psArgs = "-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File `"$overlay`" -WithGame"
-    if ($build -ge 22000) { $cmd = 'conhost.exe'; $cmdArgs = "--headless powershell.exe $psArgs" }
-    else { $cmd = 'powershell.exe'; $cmdArgs = $psArgs }
+    $cmd = 'powershell.exe'
+    $cmdArgs = "-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File `"$overlay`" -WithGame"
     $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
     $esc = { param($t) [Security.SecurityElement]::Escape($t) }
     $xml = @"
