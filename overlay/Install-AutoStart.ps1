@@ -42,7 +42,8 @@ $AuditId  = '{0CCE922B-69AE-11D9-BED3-505054503030}'         # "Audit Process Cr
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
     [Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $admin) {
-    $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$($MyInvocation.MyCommand.Path)`"")
+    # -NoExit: the admin window stays open even if something fails early, so errors can be read.
+    $argList = @('-NoExit', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$($MyInvocation.MyCommand.Path)`"")
     if ($LeaguePath) { $argList += @('-LeaguePath', "`"$LeaguePath`"") }
     if ($Uninstall)  { $argList += '-Uninstall' }
     if ($Check)      { $argList += '-Check' }
@@ -69,6 +70,10 @@ function Move-OldMarker {
 function Get-AuditSetting {
     ((auditpol /get /subcategory:$AuditId /r) | ConvertFrom-Csv | Select-Object -First 1).'Inclusion Setting'
 }
+
+# Everything this window prints also goes to a text file on the Desktop (opened at the end).
+$report = Join-Path ([Environment]::GetFolderPath('Desktop')) 'mayhem-autostart.txt'
+try { Start-Transcript -Path $report -Force | Out-Null } catch { $report = $null }
 
 try {
     if (-not $Check) { Move-OldMarker }
@@ -194,5 +199,11 @@ try {
 } catch {
     Write-Host "`nFailed: $($_.Exception.Message)" -ForegroundColor Red
 } finally {
+    if ($report) {
+        try { Stop-Transcript | Out-Null } catch { }
+        Write-Host "`nSaved this output to $report"
+        Start-Process notepad.exe $report
+    }
     Read-Host "`nPress Enter to close"
+    [Environment]::Exit(0)   # close the window (it was opened with -NoExit)
 }
