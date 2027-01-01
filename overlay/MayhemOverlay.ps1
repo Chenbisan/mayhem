@@ -7,11 +7,12 @@
   - Reads your champion from Riot's local Live Client Data API (127.0.0.1:2999).
   - Captures the middle of the screen and reads the offer names with Windows'
     built-in OCR (Windows.Media.Ocr). No installs, no game memory access.
-  - Automatic: while a game is running it checks the screen every second. When
-    augment offers appear it shows a small always-on-top panel (each offer's
-    Blitz tier and op.gg rank, best pick starred), updates it after a reroll
-    and hides it once the offers are gone. Outside a game it only checks every
-    5 s whether one started. F8 forces a scan.
+  - Automatic: in a game it checks your level every 2 s (local API, no screen
+    reads). On reaching an augment level (or when it first sees the game) it
+    reads the screen once a second until the offers appear, shows a small
+    always-on-top panel (each offer's Blitz tier and op.gg rank, best pick
+    starred), updates it after a reroll and hides it once you've picked.
+    Outside a game it only checks every 5 s whether one started. F8 forces a scan.
   - Runs only while started; exit from the tray icon.
 
   Requires Windows PowerShell 5.1 (powershell.exe, built into Windows 10/11)
@@ -46,7 +47,10 @@ $DataUrl     = 'https://chenbisan.github.io/mayhem/data'
 # Capture area as fractions of the primary screen: left, top, width, height.
 $Region      = @{ X = 0.12; Y = 0.12; W = 0.76; H = 0.66 }
 $ShowSeconds = 20          # a manual (hotkey) result hides itself after this long
-$ScanMs      = 1000        # in a game: how often to look for augment offers
+$AugmentLevels = @(3, 7, 11, 15)  # levels that bring an augment offer
+$WindowSec   = 120         # after such a level: keep looking this long for the offer screen
+$ScanMs      = 1000        # while looking: how often to read the screen
+$LevelMs     = 2000        # in a game otherwise: how often to check your level (no screen reads)
 $IdleMs      = 5000        # outside a game: how often to check whether one started
 $MinScore    = 0.80        # how close OCR text must be to an augment name (0-1)
 # ---------------------------------------------------------------------------
@@ -242,17 +246,26 @@ function Get-CaptureFromFile([string]$path) {
 }
 
 # ------------------------------------------------------------------ game + data
-function Get-GameChampion {
+# Returns @{ Slug; Level } from the running game, or $null outside a game.
+# The player list (for the champion) is only fetched when $knownSlug is empty.
+function Get-GameState([string]$knownSlug) {
     try {
-        $me   = Invoke-RestMethod -Uri 'https://127.0.0.1:2999/liveclientdata/activeplayer' -TimeoutSec 2
-        $list = Invoke-RestMethod -Uri 'https://127.0.0.1:2999/liveclientdata/playerlist' -TimeoutSec 2
+        $me = Invoke-RestMethod -Uri 'https://127.0.0.1:2999/liveclientdata/activeplayer' -TimeoutSec 2
+        if (-not $me -or -not $me.level) { return $null }
+        $slug = $knownSlug
+        if (-not $slug) {
+            $list = Invoke-RestMethod -Uri 'https://127.0.0.1:2999/liveclientdata/playerlist' -TimeoutSec 2
+            $p = $list | Where-Object { $_.riotId -and $_.riotId -eq $me.riotId } | Select-Object -First 1
+            if (-not $p) { $p = $list | Where-Object { $_.summonerName -and $_.summonerName -eq $me.summonerName } | Select-Object -First 1 }
+            if (-not $p) { return $null }
+            # rawChampionName looks like "game_character_displayname_MonkeyKing" -> Data Dragon id
+            $slug = ($p.rawChampionName -split '_')[-1].ToLower()
+        }
+        @{ Slug = $slug; Level = [int]$me.level }
     } catch { return $null }
-    $p = $list | Where-Object { $_.riotId -and $_.riotId -eq $me.riotId } | Select-Object -First 1
-    if (-not $p) { $p = $list | Where-Object { $_.summonerName -and $_.summonerName -eq $me.summonerName } | Select-Object -First 1 }
-    if (-not $p) { return $null }
-    # rawChampionName looks like "game_character_displayname_MonkeyKing" -> Data Dragon id
-    ($p.rawChampionName -split '_')[-1].ToLower()
 }
+
+function Get-GameChampion { $g = Get-GameState ''; if ($g) { $g.Slug } }
 
 $script:ChampCache = @{}
 function Get-ChampionData([string]$slug) {
@@ -471,36 +484,55 @@ function Invoke-Scan {
     }
 }
 
-# Automatic: quiet unless offers are on screen.
-$script:Slug = $null; $script:SlugAt = [datetime]::MinValue
+# Automatic: reads the screen only around augment levels.
+$script:Slug = $null; $script:Level = 0; $script:Until = [datetime]::MinValue
 $script:Shown = ''; $script:Misses = 0; $script:Busy = $false
 function Invoke-AutoScan {
     if ($script:Busy) { return }
     $script:Busy = $true
     try {
-        # Re-check the game every 10 s (the champion can't change mid-game).
-        if ($Champion) { $script:Slug = $Champion.ToLower() }
-        elseif (-not $script:Slug -or ((Get-Date) - $script:SlugAt).TotalSeconds -ge 10) {
-            $script:Slug = Get-GameChampion; $script:SlugAt = Get-Date
+        $now = Get-Date
+        if ($Champion) {
+            # Test mode without a game: always looking.
+            $script:Slug = $Champion.ToLower(); $script:Until = $now.AddSeconds(5)
+        } else {
+            $g = Get-GameState $script:Slug
+            if (-not $g) {
+                $scanTimer.Interval = $IdleMs
+                if ($script:Shown) { $form.Hide(); $script:Shown = '' }
+                $script:Slug = $null; $script:Level = 0; $script:Until = [datetime]::MinValue
+                return
+            }
+            if (-not $script:Slug) {
+                # First sight of this game (or started mid-game): look once in case an offer is waiting.
+                $script:Until = $now.AddSeconds($WindowSec)
+            } elseif ($g.Level -gt $script:Level -and
+                      ($AugmentLevels | Where-Object { $_ -gt $script:Level -and $_ -le $g.Level })) {
+                $script:Until = $now.AddSeconds($WindowSec)
+            }
+            $script:Slug = $g.Slug; $script:Level = $g.Level
         }
-        if (-not $script:Slug) {
-            $scanTimer.Interval = $IdleMs
-            if ($script:Shown) { $form.Hide(); $script:Shown = '' }
-            return
-        }
+
+        if ($now -ge $script:Until -and -not $script:Shown) { $scanTimer.Interval = $LevelMs; return }
         $scanTimer.Interval = $ScanMs
+
         $r = Get-Offers $script:Slug
         if ($r.Rows.Count -ge 2) {   # two matches = the offer screen, not stray text
             $script:Misses = 0
+            $script:Until = $now.AddSeconds($WindowSec)   # offer still open (you can pick later)
             $key = ($r.Rows | ForEach-Object { $_.Name }) -join '|'
             if ($key -ne $script:Shown) {
                 Show-Panel $r.Title $r.Rows $null $false
                 $script:Shown = $key
             }
         } elseif ($script:Shown) {
-            # Hide after two empty scans in a row, so one bad read doesn't flicker.
+            # Picked. Hide after two empty reads in a row so one bad read doesn't flicker,
+            # then stop reading the screen until the next augment level.
             $script:Misses++
-            if ($script:Misses -ge 2) { $form.Hide(); $script:Shown = ''; $script:Misses = 0 }
+            if ($script:Misses -ge 2) {
+                $form.Hide(); $script:Shown = ''; $script:Misses = 0
+                if (-not $Champion) { $script:Until = $now }
+            }
         }
     } catch {
         # Transient (game loading, network blip): try again next tick.
