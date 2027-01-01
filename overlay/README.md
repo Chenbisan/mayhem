@@ -1,6 +1,6 @@
 # Mayhem overlay (Windows)
 
-Press **F8** on the augment pick screen. A small panel at the top of the screen shows your three offers, each with the same Blitz tier and op.gg rank as the site. The best pick is starred.
+While a game is running, the overlay watches for the augment pick screen. When offers appear (3 or 4), a small panel at the top of the screen shows each one's Blitz tier and op.gg rank, the same as the site, with the best pick starred. It updates after a reroll and hides once you've picked. No key press needed; **F8** forces a scan if it missed one.
 
 ## Set up
 1. Download `MayhemOverlay.ps1` and `Start-MayhemOverlay.cmd` into the same folder.
@@ -9,8 +9,8 @@ Press **F8** on the augment pick screen. A small panel at the top of the screen 
 
 ## Use
 - Double-click `Start-MayhemOverlay.cmd`. A tray icon appears.
-- In game, open the augment screen and press F8. Press F8 again after a reroll.
-- The panel hides itself after 20 s.
+- In game, the panel appears by itself on the augment screen and hides after you pick.
+- Outside a game it only checks every 5 s whether one started; in a game it scans the screen once a second.
 - Quit from the tray icon: right-click it, then **Exit**. The overlay doesn't start with Windows and doesn't run when you haven't started it.
 
 ## How it works

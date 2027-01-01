@@ -7,8 +7,11 @@
   - Reads your champion from Riot's local Live Client Data API (127.0.0.1:2999).
   - Captures the middle of the screen and reads the offer names with Windows'
     built-in OCR (Windows.Media.Ocr). No installs, no game memory access.
-  - Shows a small always-on-top panel: each offer's Blitz tier and op.gg rank,
-    best pick marked. Press F8 again after a reroll to rescan.
+  - Automatic: while a game is running it checks the screen every second. When
+    augment offers appear it shows a small always-on-top panel (each offer's
+    Blitz tier and op.gg rank, best pick starred), updates it after a reroll
+    and hides it once the offers are gone. Outside a game it only checks every
+    5 s whether one started. F8 forces a scan.
   - Runs only while started; exit from the tray icon.
 
   Requires Windows PowerShell 5.1 (powershell.exe, built into Windows 10/11)
@@ -42,7 +45,9 @@ $HotkeyName  = 'F8'        # any System.Windows.Forms.Keys name (F7, F9, Insert,
 $DataUrl     = 'https://chenbisan.github.io/mayhem/data'
 # Capture area as fractions of the primary screen: left, top, width, height.
 $Region      = @{ X = 0.12; Y = 0.12; W = 0.76; H = 0.66 }
-$ShowSeconds = 20          # panel hides itself after this long
+$ShowSeconds = 20          # a manual (hotkey) result hides itself after this long
+$ScanMs      = 1000        # in a game: how often to look for augment offers
+$IdleMs      = 5000        # outside a game: how often to check whether one started
 $MinScore    = 0.80        # how close OCR text must be to an augment name (0-1)
 # ---------------------------------------------------------------------------
 
@@ -176,7 +181,7 @@ function Get-OcrEngine {
 # Returns OCR lines: text plus centre position in the captured bitmap's pixels.
 function Invoke-Ocr([System.Drawing.Bitmap]$bmp) {
     $max   = [Windows.Media.Ocr.OcrEngine]::MaxImageDimension
-    $scale = [Math]::Min(2.0, $max / [double][Math]::Max($bmp.Width, $bmp.Height))   # upscale small text
+    $scale = [Math]::Min(1.5, $max / [double][Math]::Max($bmp.Width, $bmp.Height))   # upscale small text
     $w = [int]($bmp.Width * $scale); $h = [int]($bmp.Height * $scale)
     $big = New-Object System.Drawing.Bitmap $w, $h
     $g = [System.Drawing.Graphics]::FromImage($big)
@@ -283,7 +288,7 @@ function Get-MatchScore([string]$t, [string]$n) {
     1.0 - ([MayhemNative]::Lev($t, $n) / [double]$len)
 }
 
-# Picks up to three offers (one per card, left to right) from OCR lines.
+# Picks up to four offers (one per card, left to right) from OCR lines.
 function Find-Offers($lines, $champ, [int]$width) {
     $lines = @($lines)
     $cands = New-Object System.Collections.ArrayList
@@ -309,7 +314,7 @@ function Find-Offers($lines, $champ, [int]$width) {
     }
     $picked = @()
     foreach ($c in ($cands | Sort-Object Score -Descending)) {
-        if ($picked.Count -ge 3) { break }
+        if ($picked.Count -ge 4) { break }
         if ($picked | Where-Object { $_.Aug.name -eq $c.Aug.name -or [Math]::Abs($_.X - $c.X) -lt $width * 0.12 }) { continue }
         $picked += $c
     }
@@ -406,7 +411,7 @@ $hideTimer = New-Object System.Windows.Forms.Timer
 $hideTimer.Interval = $ShowSeconds * 1000
 $hideTimer.add_Tick({ $hideTimer.Stop(); $form.Hide() })
 
-function Show-Panel([string]$title, $rows, [string]$note) {
+function Show-Panel([string]$title, $rows, [string]$note, [bool]$autoHide = $true) {
     $panel.SuspendLayout()
     $panel.Controls.Clear()
     $panel.Controls.Add((New-Label $title $FontS $Muted))
@@ -432,9 +437,20 @@ function Show-Panel([string]$title, $rows, [string]$note) {
     if (-not $form.Visible) { $form.Show() }
     $form.Location = New-Object System.Drawing.Point ([int]($scr.X + ($scr.Width - $form.Width) / 2)), ([int]($scr.Y + $scr.Height * 0.04))
     $form.TopMost = $true
-    $hideTimer.Stop(); $hideTimer.Start()
+    $hideTimer.Stop(); if ($autoHide) { $hideTimer.Start() }
 }
 
+function Get-Offers($slug) {
+    $champ = Get-ChampionData $slug
+    $bmp = Get-Capture
+    try {
+        $lines = Invoke-Ocr $bmp
+        $rows = @(Get-Verdict (Find-Offers $lines $champ $bmp.Width) $champ)
+    } finally { $bmp.Dispose() }
+    @{ Champ = $champ; Rows = $rows; Title = "$($champ.name) $Dot Mayhem tier $($champ.tier) $Dot patch $($champ.patch)" }
+}
+
+# F8: one scan, always answers.
 function Invoke-Scan {
     try {
         $slug = if ($Champion) { $Champion.ToLower() } else { Get-GameChampion }
@@ -442,25 +458,61 @@ function Invoke-Scan {
             Show-Panel 'Mayhem overlay' @() 'Not in a game. (Start with -Champion jinx to test outside a game.)'
             return
         }
-        $champ = Get-ChampionData $slug
-        $bmp = Get-Capture
-        $lines = Invoke-Ocr $bmp
-        $rows = Get-Verdict (Find-Offers $lines $champ $bmp.Width) $champ
-        $bmp.Dispose()
-        $title = "$($champ.name) $Dot Mayhem tier $($champ.tier) $Dot patch $($champ.patch)"
-        if (-not $rows.Count) {
-            Show-Panel $title @() "Couldn't read the offers. Open the augment screen, then press $HotkeyName."
-        } elseif ($rows.Count -lt 3) {
-            Show-Panel $title $rows "Read $($rows.Count) of 3 offers. Press $HotkeyName again to rescan."
+        $r = Get-Offers $slug
+        if (-not $r.Rows.Count) {
+            Show-Panel $r.Title @() "Couldn't read the offers. Open the augment screen, then press $HotkeyName."
         } else {
-            Show-Panel $title $rows $null
+            $note = if ($r.Rows.Count -lt 3) { "Missing an offer? Press $HotkeyName again to rescan." } else { $null }
+            Show-Panel $r.Title $r.Rows $note
         }
+        $script:Shown = ($r.Rows | ForEach-Object { $_.Name }) -join '|'
     } catch {
         Show-Panel 'Mayhem overlay' @() "Error: $($_.Exception.Message)"
     }
 }
 
+# Automatic: quiet unless offers are on screen.
+$script:Slug = $null; $script:SlugAt = [datetime]::MinValue
+$script:Shown = ''; $script:Misses = 0; $script:Busy = $false
+function Invoke-AutoScan {
+    if ($script:Busy) { return }
+    $script:Busy = $true
+    try {
+        # Re-check the game every 10 s (the champion can't change mid-game).
+        if ($Champion) { $script:Slug = $Champion.ToLower() }
+        elseif (-not $script:Slug -or ((Get-Date) - $script:SlugAt).TotalSeconds -ge 10) {
+            $script:Slug = Get-GameChampion; $script:SlugAt = Get-Date
+        }
+        if (-not $script:Slug) {
+            $scanTimer.Interval = $IdleMs
+            if ($script:Shown) { $form.Hide(); $script:Shown = '' }
+            return
+        }
+        $scanTimer.Interval = $ScanMs
+        $r = Get-Offers $script:Slug
+        if ($r.Rows.Count -ge 2) {   # two matches = the offer screen, not stray text
+            $script:Misses = 0
+            $key = ($r.Rows | ForEach-Object { $_.Name }) -join '|'
+            if ($key -ne $script:Shown) {
+                Show-Panel $r.Title $r.Rows $null $false
+                $script:Shown = $key
+            }
+        } elseif ($script:Shown) {
+            # Hide after two empty scans in a row, so one bad read doesn't flicker.
+            $script:Misses++
+            if ($script:Misses -ge 2) { $form.Hide(); $script:Shown = ''; $script:Misses = 0 }
+        }
+    } catch {
+        # Transient (game loading, network blip): try again next tick.
+    } finally { $script:Busy = $false }
+}
+
 $form.add_HotkeyPressed({ Invoke-Scan })
+
+$scanTimer = New-Object System.Windows.Forms.Timer
+$scanTimer.Interval = $IdleMs
+$scanTimer.add_Tick({ Invoke-AutoScan })
+$scanTimer.Start()
 $null = $form.Handle   # create the window (hidden) so the hotkey registers
 
 # Tray icon: the only way the app is visible while idle.
@@ -469,14 +521,14 @@ $tray.Icon = [System.Drawing.SystemIcons]::Information
 $tray.Text = "Mayhem overlay ($HotkeyName)"
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
 $null = $menu.Items.Add("Scan now ($HotkeyName)", $null, { Invoke-Scan })
-$null = $menu.Items.Add('Exit', $null, { $tray.Visible = $false; [System.Windows.Forms.Application]::Exit() })
+$null = $menu.Items.Add('Exit', $null, { $scanTimer.Stop(); $tray.Visible = $false; [System.Windows.Forms.Application]::Exit() })
 $tray.ContextMenuStrip = $menu
 $tray.Visible = $true
 
 if ($form.HotkeyOk) {
-    $tray.ShowBalloonTip(4000, 'Mayhem overlay running', "Press $HotkeyName on the augment screen. Exit from this tray icon.", 'Info')
+    $tray.ShowBalloonTip(4000, 'Mayhem overlay running', "Augment ratings pop up automatically in game. $HotkeyName forces a scan. Exit from this tray icon.", 'Info')
 } else {
-    $tray.ShowBalloonTip(6000, 'Mayhem overlay', "$HotkeyName is already used by another app. Change `$HotkeyName at the top of the script.", 'Warning')
+    $tray.ShowBalloonTip(6000, 'Mayhem overlay running', "Automatic scanning is on, but $HotkeyName is taken by another app. Change `$HotkeyName at the top of the script.", 'Warning')
 }
 
 try {
