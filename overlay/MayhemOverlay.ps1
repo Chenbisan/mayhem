@@ -28,6 +28,10 @@
   instead of the live screen. Prints what it read and what it matched, then
   exits. Needs -Champion.
 
+.PARAMETER WithGame
+  Close automatically once the game has closed. Used by the auto-start task
+  (Install-AutoStart.ps1), which starts the overlay when a game launches.
+
 .PARAMETER WithClient
   Close automatically once the League client and game have both closed. Used by
   the auto-start task (Install-AutoStart.ps1), which starts the overlay when the
@@ -42,7 +46,8 @@ param(
     [string]$Champion,
     [string]$Image,
     [switch]$Calibrate,
-    [switch]$WithClient
+    [switch]$WithClient,
+    [switch]$WithGame
 )
 
 $ErrorActionPreference = 'Stop'
@@ -59,7 +64,7 @@ function Write-Log([string]$msg) {
 # One copy at a time (the auto-start task and a manual start can overlap).
 $script:Mutex = New-Object System.Threading.Mutex($false, 'Local\MayhemOverlay')
 if (-not $Image -and -not $Calibrate -and -not $script:Mutex.WaitOne(0)) { Write-Log 'Already running; this copy exits.'; return }
-if (-not $Image -and -not $Calibrate) { Write-Log ("Started (WithClient={0}, Champion='{1}')" -f [bool]$WithClient, $Champion) }
+if (-not $Image -and -not $Calibrate) { Write-Log ("Started (WithGame={0}, WithClient={1}, Champion='{2}')" -f [bool]$WithGame, [bool]$WithClient, $Champion) }
 
 # ------------------------------------------------------------------ settings
 $HotkeyName  = 'F8'        # any System.Windows.Forms.Keys name (F7, F9, Insert, ...)
@@ -816,9 +821,10 @@ function Invoke-AutoScan {
             if (-not $g) {
                 $scanTimer.Interval = $IdleMs
                 if ($script:Slug) { Write-Log 'Game ended.' }
-                if ($WithClient -and -not (Get-Process -Name 'LeagueClient', 'LeagueClientUx', 'League of Legends' -ErrorAction SilentlyContinue)) {
-                    # Client and game closed: shut down (started by the auto-start task).
-                    Write-Log 'League client closed; exiting.'
+                $watch = if ($WithGame) { @('League of Legends') } elseif ($WithClient) { @('LeagueClient', 'LeagueClientUx', 'League of Legends') } else { @() }
+                if ($watch.Count -and -not (Get-Process -Name $watch -ErrorAction SilentlyContinue)) {
+                    # Started by the auto-start task and what it watches has closed: shut down.
+                    Write-Log 'Game/client closed; exiting.'
                     $scanTimer.Stop(); $tray.Visible = $false; [System.Windows.Forms.Application]::Exit(); return
                 }
                 if ($script:Shown) { Hide-All; $script:Shown = '' }
@@ -891,7 +897,7 @@ $null = $menu.Items.Add('Exit', $null, { Write-Log 'Exit from tray.'; $scanTimer
 $tray.ContextMenuStrip = $menu
 $tray.Visible = $true
 
-if ($WithClient -and $form.HotkeyOk) {
+if (($WithGame -or $WithClient) -and $form.HotkeyOk) {
     # Auto-started with the client: start quietly.
 } elseif ($form.HotkeyOk) {
     $tray.ShowBalloonTip(4000, 'Mayhem overlay running', "Augment ratings pop up automatically in game. $HotkeyName forces a scan. Exit from this tray icon.", 'Info')

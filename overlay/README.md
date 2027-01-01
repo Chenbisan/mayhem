@@ -11,12 +11,12 @@ While a game is running, the overlay watches for the augment pick screen. When o
 - Double-click `Start-MayhemOverlay.cmd`. A tray icon appears.
 - In game, the panel appears by itself on the augment screen and hides after you pick.
 - It reads the screen only around augment levels (3, 7, 11, 15, and 21 on some map themes; set by `$AugmentLevels`): once a second from reaching the level until you've picked, for at most 2 min if no offer shows up. Otherwise it checks your level every 2 s through the local game API (no screen reads), and outside a game whether one started every 5 s.
-- Quit from the tray icon: right-click it, then **Exit**. It doesn't start with Windows; to have it start and stop with the League client, see below.
+- Quit from the tray icon: right-click it, then **Exit**. It doesn't start with Windows; to have it start and stop with each game, see below.
 
-## Start with the League client (optional)
-Double-click `Install-AutoStart.cmd` once and approve the admin prompt. From then on the overlay starts when the League client launches and closes when the client closes. Nothing runs in between: Windows' Task Scheduler starts it.
+## Start with each game (optional)
+Double-click `Install-AutoStart.cmd` once and approve the admin prompt. From then on the overlay starts when a game launches and closes when the game ends. Nothing runs between games, not even with the client open: Windows' Task Scheduler starts it.
 
-How it works: the setup turns on Windows' "Audit Process Creation" policy, so Windows logs an event when a program starts. It then creates a scheduled task, "Mayhem overlay (with League client)", triggered by that event for `LeagueClient.exe` only.
+How it works: the setup turns on Windows' "Audit Process Creation" policy, so Windows logs an event when a program starts. It then creates a scheduled task, "Mayhem overlay (with League game)", triggered by that event for the game (`Game\League of Legends.exe`) only.
 
 - **Where it runs from:** setup copies the overlay to `%LOCALAPPDATA%\MayhemOverlay` and runs it from there, so the folder you extracted to can be anywhere, mapped drives included.
 - **After downloading a new version, or reinstalling League somewhere else:** run `Install-AutoStart.cmd` again.

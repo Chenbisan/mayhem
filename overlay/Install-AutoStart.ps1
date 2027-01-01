@@ -1,20 +1,21 @@
 <#
 .SYNOPSIS
-  Start the Mayhem overlay automatically when the League client launches; it
-  closes itself when the client closes. Nothing stays running in between.
+  Start the Mayhem overlay automatically when a League game launches; it
+  closes itself when the game closes. Nothing stays running in between.
 
 .DESCRIPTION
   Uses only Windows' own Task Scheduler, no background program:
   1. Turns on Windows' "Audit Process Creation" policy, so Windows logs an event
      (Security log, ID 4688) whenever a program starts.
-  2. Creates a scheduled task, triggered by that event for LeagueClient.exe only,
-     that starts MayhemOverlay.ps1 -WithClient for your user.
+  2. Creates a scheduled task, triggered by that event for the game
+     (Game\League of Legends.exe) only, that starts MayhemOverlay.ps1 -WithGame for your user.
   Needs administrator rights once (it asks). Run with -Uninstall to undo both
   (the audit policy is only turned back off if this script turned it on).
 
 .PARAMETER LeaguePath
-  Full path of LeagueClient.exe, if it isn't found automatically (found from the
-  running client, or the default C:\Riot Games\League of Legends).
+  The League of Legends folder (or LeagueClient.exe / League of Legends.exe in it), if it
+  isn't found automatically (from a running client or game, Windows' log, or the
+  default C:\Riot Games\League of Legends).
 
 .PARAMETER Uninstall
   Remove the task and restore the audit policy.
@@ -38,7 +39,8 @@ $overlay  = Join-Path $local 'MayhemOverlay.ps1'
 # Present = this script turned auditing on. Kept in a fixed place so any copy of the folder can undo it.
 $marker   = Join-Path $env:ProgramData 'MayhemOverlay\autostart-enabled-audit.txt'
 $oldMarker = Join-Path $here 'autostart-enabled-audit.txt'   # where earlier versions kept it
-$TaskName = 'Mayhem overlay (with League client)'
+$TaskName = 'Mayhem overlay (with League game)'
+$OldTaskName = 'Mayhem overlay (with League client)'   # earlier version, started with the client
 $AuditId  = '{0CCE922B-69AE-11D9-BED3-505054503030}'         # "Audit Process Creation" (language-independent)
 
 # Copy the scripts to the local folder, so the admin window (and later the task) can reach them.
@@ -70,10 +72,10 @@ if (-not $admin) {
     return
 }
 
-# Recent "program started" events for LeagueClient.exe, newest first (Security log, needs admin).
-function Get-LeagueStarts([int]$max = 5) {
+# Recent "program started" events for an exe name, newest first (Security log, needs admin).
+function Get-Starts([string]$exe, [int]$max = 5) {
     @(Get-WinEvent -FilterHashtable @{ LogName = 'Security'; Id = 4688 } -MaxEvents 5000 -ErrorAction SilentlyContinue |
-        Where-Object { $_.Properties[5].Value -like '*\LeagueClient.exe' } |
+        Where-Object { $_.Properties[5].Value -like "*\$exe" } |
         Select-Object -First $max |
         ForEach-Object { [pscustomobject]@{ Time = $_.TimeCreated; Path = [string]$_.Properties[5].Value } })
 }
@@ -108,11 +110,12 @@ try {
             Write-Host "  Runs:        $($t.Actions[0].Execute) $($t.Actions[0].Arguments)"
         }
         Write-Host "Audit Process Creation: $(Get-AuditSetting)"
-        $starts = Get-LeagueStarts
+        if (Get-ScheduledTask -TaskName $OldTaskName -ErrorAction SilentlyContinue) { Write-Host "Old task '$OldTaskName' is still there; run Install-AutoStart to replace it." -ForegroundColor Yellow }
+        $starts = Get-Starts 'League of Legends.exe'
         if ($starts.Count) {
-            Write-Host 'League client starts Windows logged (newest first):'
+            Write-Host 'Game starts Windows logged (newest first):'
             $starts | ForEach-Object { Write-Host ("  {0}  {1}" -f $_.Time, $_.Path) }
-        } else { Write-Host 'League client starts Windows logged: none yet (start the client, then check again).' -ForegroundColor Yellow }
+        } else { Write-Host 'Game starts Windows logged: none yet (play a game, then check again).' -ForegroundColor Yellow }
         $log = Join-Path $env:TEMP 'mayhem-overlay.log'
         if (Test-Path $log) { Write-Host "`nOverlay log (last 15 lines, $log):"; Get-Content $log -Tail 15 | ForEach-Object { Write-Host "  $_" } }
         else { Write-Host "`nOverlay log: none yet ($log) - the overlay hasn't started since this update." }
@@ -120,12 +123,14 @@ try {
     }
 
     if ($Uninstall) {
-        if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
-            Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
-            Write-Host "Removed the task '$TaskName'."
-        } else {
-            Write-Host "No task '$TaskName' to remove."
+        $removed = $false
+        foreach ($n in $TaskName, $OldTaskName) {
+            if (Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue) {
+                Unregister-ScheduledTask -TaskName $n -Confirm:$false
+                Write-Host "Removed the task '$n'."; $removed = $true
+            }
         }
+        if (-not $removed) { Write-Host 'No auto-start task to remove.' }
         if (Test-Path $marker) {
             auditpol /set /subcategory:$AuditId /success:disable | Out-Null
             Remove-Item $marker
@@ -141,16 +146,28 @@ try {
 
     if (-not (Test-Path -LiteralPath $overlay)) { throw "MayhemOverlay.ps1 not found in $local. Run Install-AutoStart from the extracted folder." }
 
-    # Where is LeagueClient.exe? The event names the full path, so it must be exact.
-    if (-not $LeaguePath) {
-        $running = Get-Process -Name LeagueClient -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($running -and $running.Path) { $LeaguePath = $running.Path }
-        elseif (Test-Path 'C:\Riot Games\League of Legends\LeagueClient.exe') { $LeaguePath = 'C:\Riot Games\League of Legends\LeagueClient.exe' }
+    # Where is the game? Game\League of Legends.exe inside the League folder.
+    $gameRel = 'Game\League of Legends.exe'
+    $GamePath = $null
+    if ($LeaguePath) {
+        $p = (Resolve-Path -LiteralPath $LeaguePath).Path
+        if ((Get-Item -LiteralPath $p).PSIsContainer) { $GamePath = Join-Path $p $gameRel }
+        elseif ($p -like '*\League of Legends.exe') { $GamePath = $p }
+        else { $GamePath = Join-Path (Split-Path $p) $gameRel }
+    } else {
+        $g = Get-Process -Name 'League of Legends' -ErrorAction SilentlyContinue | Select-Object -First 1
+        $c = Get-Process -Name LeagueClient -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($g -and $g.Path) { $GamePath = $g.Path }
+        elseif ($c -and $c.Path) { $GamePath = Join-Path (Split-Path $c.Path) $gameRel }
         else {
-            throw "Couldn't find LeagueClient.exe. Start the League client and run this again, or run it with -LeaguePath `"D:\Path\To\League of Legends\LeagueClient.exe`"."
+            $lc = Get-Starts 'LeagueClient.exe' 1
+            if ($lc.Count) { $GamePath = Join-Path (Split-Path $lc[0].Path) $gameRel }
+            elseif (Test-Path 'C:\Riot Games\League of Legends\Game\League of Legends.exe') { $GamePath = 'C:\Riot Games\League of Legends\Game\League of Legends.exe' }
         }
     }
-    $LeaguePath = (Resolve-Path $LeaguePath).Path
+    if (-not $GamePath -or -not (Test-Path -LiteralPath $GamePath)) {
+        throw "Couldn't find the game (League of Legends.exe). Start the League client and run this again, or run it with -LeaguePath `"D:\Path\To\League of Legends`"."
+    }
 
     # 1. Log program starts (event 4688).
     $before = Get-AuditSetting
@@ -160,19 +177,19 @@ try {
         New-Item -ItemType Directory -Path (Split-Path $marker) -Force | Out-Null
         Set-Content -Path $marker -Value "Audit Process Creation was '$before' before Install-AutoStart.ps1 turned it on."
     }
-    # The trigger must match the path exactly as Windows logs it; use a logged start if there is one.
-    $logged = Get-LeagueStarts 1
-    if ($logged.Count -and $logged[0].Path -ieq $LeaguePath) { $LeaguePath = $logged[0].Path }
-    elseif ($logged.Count) { Write-Host "Note: Windows logged the client at $($logged[0].Path); using that."; $LeaguePath = $logged[0].Path }
-    Write-Host "League client: $LeaguePath"
+    # The trigger must match the path exactly as Windows logs it; use a logged game start if there is one.
+    $logged = Get-Starts 'League of Legends.exe' 1
+    if ($logged.Count -and $logged[0].Path -ieq $GamePath) { $GamePath = $logged[0].Path }
+    elseif ($logged.Count) { Write-Host "Note: Windows logged the game at $($logged[0].Path); using that."; $GamePath = $logged[0].Path }
+    Write-Host "Game: $GamePath"
 
-    # 2. Task: on event 4688 for exactly this LeagueClient.exe, start the overlay for this user.
+    # 2. Task: on event 4688 for exactly this game exe, start the overlay for this user.
     $query = "<QueryList><Query Id=`"0`" Path=`"Security`"><Select Path=`"Security`">" +
              "*[System[(EventID=4688)]] and *[EventData[Data[@Name='NewProcessName']='" +
-             ($LeaguePath -replace "'", '&apos;') + "']]</Select></Query></QueryList>"
+             ($GamePath -replace "'", '&apos;') + "']]</Select></Query></QueryList>"
     # Windows 11: conhost --headless starts PowerShell with no console flash.
     $build = [Environment]::OSVersion.Version.Build
-    $psArgs = "-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File `"$overlay`" -WithClient"
+    $psArgs = "-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File `"$overlay`" -WithGame"
     if ($build -ge 22000) { $cmd = 'conhost.exe'; $cmdArgs = "--headless powershell.exe $psArgs" }
     else { $cmd = 'powershell.exe'; $cmdArgs = $psArgs }
     $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
@@ -181,7 +198,7 @@ try {
 <?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>Starts the Mayhem overlay when the League client launches. The overlay closes itself when the client closes.</Description>
+    <Description>Starts the Mayhem overlay when a League game launches. The overlay closes itself when the game closes.</Description>
   </RegistrationInfo>
   <Triggers>
     <EventTrigger>
@@ -213,11 +230,15 @@ try {
   </Actions>
 </Task>
 "@
+    if (Get-ScheduledTask -TaskName $OldTaskName -ErrorAction SilentlyContinue) {
+        Unregister-ScheduledTask -TaskName $OldTaskName -Confirm:$false
+        Write-Host "Removed the earlier task that started with the client."
+    }
     $existing = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
     Register-ScheduledTask -TaskName $TaskName -Xml $xml -Force | Out-Null   # replaces an earlier version's task
     if ($existing) { Write-Host "Replaced the existing task from the earlier version." }
     Unblock-File -LiteralPath $overlay -ErrorAction SilentlyContinue
-    Write-Host "`nDone. The overlay will start with the League client and close when it closes."
+    Write-Host "`nDone. The overlay will start with each game and close when the game ends."
     Write-Host "It runs the copy in $local. After downloading a new version, run Install-AutoStart again to update that copy."
     Write-Host "To undo: Uninstall-AutoStart."
 } catch {
