@@ -279,6 +279,7 @@ public static class CornerArt {
     }
     static void IconAt(Graphics g, float x, float y, float H, Image icon, int t) {
         float s = Icon(H), chip = 0.0145f * H;
+        if (t == 1) t = 0;   // nearly every top item is T1: mark only the weaker ones
         RectangleF r = new RectangleF(x, y, s, s);
         if (icon != null) g.DrawImage(icon, r);
         else using (SolidBrush gb = new SolidBrush(Color.FromArgb(60, 64, 72))) g.FillRectangle(gb, r);
